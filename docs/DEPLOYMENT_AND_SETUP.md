@@ -1,0 +1,40 @@
+# Physics Arena — Architecture, Setup & Deployment Guide
+
+## 1. Architecture Overview
+- **Web & Installable PWA**: React 19, TypeScript, Tailwind CSS v4, KaTeX (mathematical notation), Chart.js (analytics), HTML5 Canvas simulations, and `vite-plugin-pwa` (Service Worker, Web App Manifest, offline pack caching + queued sync).
+- **Cross-Platform Scaffolds**:
+  - `/mobile`: React Native + Expo (`app.json`, `eas.json`) for Android APK/AAB and iOS/iPadOS builds, sharing `src/shared/apiClient.ts` and `src/shared/offlineSync.ts`.
+  - `/desktop`: Hardened Electron (`electron-builder.yml`) and Tauri v2 (`src-tauri/tauri.conf.json`) wrappers for Windows, macOS, and Linux.
+- **Unified Backend (`/api/v1` & `/api`)**: Node.js + Express + TypeScript (`server.ts`, `server/routes.ts`, `server/auth.ts`, `server/supabaseAuth.ts`, `server/docParser.ts`, `server/db.ts`), SQLite relational storage (`data/physics_arena.db`) + MySQL 8 DDL (`/docs/MYSQL_SCHEMA.sql`).
+- **Security**: `scrypt` salted password hashing, HMAC-SHA256 Bearer tokens held in memory, rate-limited login, forced first-login password change for DOB initial credentials, optional server-side Supabase Auth verification for Admin (`ADMIN001`), server-side timer & scoring enforcement, and atomic transaction deduplication (`client_submission_id`).
+
+## 2. Environment Variables (`.env`)
+Copy `.env.example` to `.env` and configure secrets on the server only (never expose service keys in `VITE_*` variables):
+- `SESSION_SECRET`: Signing secret for HMAC Bearer tokens.
+- `ADMIN_DEFAULT_PASSCODE`: Fallback admin passcode when Supabase Auth is not configured.
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ADMIN_SUPABASE_EMAIL` (optional): Enables server-side Supabase Auth verification for `ADMIN001`.
+- `SUPABASE_SERVICE_ROLE_KEY`, `MYSQL_URL` (optional): Server-only infrastructure credentials.
+
+## 3. Sample Accounts
+- **Student (Already Onboarded)**: `BU24PHY002` / `Physics@2026` (DOB: `2006-08-21`)
+- **Student (First-Login Forced Password Change)**: `BU24PHY001` / `2006-04-15`
+- **Faculty**: `FAC001` / `Faculty@2026`
+- **Admin**: `ADMIN001` (Use `ADMIN_DEFAULT_PASSCODE`, Supabase Admin credentials, or inline First-Run Admin Setup)
+
+## 4. Localhost Execution
+```bash
+npm install
+cp .env.example .env
+npm run dev
+```
+Open `http://localhost:3000`.
+
+## 5. Production Build & Automated Testing
+```bash
+npm run build
+npm start
+npx --yes tsx --test src/shared/physicsRules.test.ts
+npm run lint
+```
+
+See `/docs/API_DOCUMENTATION.md` and `/docs/PLATFORM_BUILD_GUIDE.md` for `/api/v1` contracts and native packaging instructions.

@@ -1,0 +1,24 @@
+appId: edu.physicsarena.desktop
+productName: PHYSICS ARENA
+directories:
+  output: release
+files:
+  - dist-electron/**/*
+  - package.json
+win:
+  target:
+    - nsis
+    - msi
+  icon: ../public/pwa-512x512.png
+mac:
+  target:
+    - dmg
+    - zip
+  category: public.app-category.education
+  icon: ../public/pwa-512x512.png
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Education
+  icon: ../public/pwa-512x512.png

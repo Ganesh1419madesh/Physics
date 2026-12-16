@@ -1,0 +1,66 @@
+import 'dotenv/config';
+import express from 'express';
+import dotenv from 'dotenv';
+import path from 'node:path';
+import fs from 'node:fs';
+import { createServer as createViteServer } from 'vite';
+import { getDb } from './server/db.ts';
+import { seedDatabaseIfEmpty } from './server/seed.ts';
+import { registerRoutes } from './server/routes.ts';
+
+dotenv.config({ path: path.resolve(process.cwd(), 'backend', '.env') });
+
+async function startServer() {
+  const app = express();
+  const PORT = 3000;
+
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '6mb' }));
+  app.use(express.urlencoded({ extended: true }));
+
+  // Support versioned /api/v1/* routes across Web, PWA, Mobile, and Desktop clients
+  app.use((req, _res, next) => {
+    if (req.url === '/api/v1' || req.url.startsWith('/api/v1/')) {
+      req.url = '/api' + req.url.slice('/api/v1'.length);
+    }
+    next();
+  });
+
+  const db = getDb();
+  seedDatabaseIfEmpty(db);
+
+  registerRoutes(app, db);
+
+  // Health endpoint
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, service: 'Physics Arena API', version: 'v1' });
+  });
+
+  const isProd = process.env.NODE_ENV === 'production';
+  const frontendRoot = path.resolve(process.cwd(), 'frontend');
+  const distDir = path.join(frontendRoot, 'dist');
+
+  if (isProd && fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    const vite = await createViteServer({
+      root: frontendRoot,
+      configFile: path.join(frontendRoot, 'vite.config.ts'),
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Physics Arena server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Physics Arena server:', err);
+  process.exit(1);
+});

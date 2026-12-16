@@ -1,0 +1,356 @@
+import { useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { Eye, EyeOff, Loader2, Lock, User } from 'lucide-react';
+import { apiRequest, setAuthToken } from '../api/client';
+import type { AuthUser } from '../shared/types';
+import {
+  PhysicsLoginBackground,
+  type ParticleBurstEvent,
+} from './PhysicsLoginBackground';
+
+interface LoginViewProps {
+  theme?: 'dark' | 'light';
+  onToggleTheme?: () => void;
+  onAuthenticated: (user: AuthUser) => void;
+}
+
+export function LoginView({ onAuthenticated }: LoginViewProps) {
+  const [userCode, setUserCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  // First-login forced password change state (shown only after DOB sign-in)
+  const [pendingUser, setPendingUser] = useState<AuthUser | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+
+  // Interactive lighting, focus glow, button ripple & canvas particle burst state
+  const [cardHovered, setCardHovered] = useState(false);
+  const [focusedField, setFocusedField] = useState<'user' | 'password' | null>(null);
+  const [cardGlowPos, setCardGlowPos] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
+  const [burstEvent, setBurstEvent] = useState<ParticleBurstEvent | null>(null);
+  const [buttonRipple, setButtonRipple] = useState<{
+    id: number;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const loginBtnRef = useRef<HTMLButtonElement | null>(null);
+  const lastRippleAtRef = useRef(0);
+
+  const triggerLoginEnergyEffect = (clientX?: number, clientY?: number) => {
+    const now = Date.now();
+    if (now - lastRippleAtRef.current < 120) return;
+    lastRippleAtRef.current = now;
+
+    const btn = loginBtnRef.current;
+    if (btn) {
+      const rect = btn.getBoundingClientRect();
+      const vx = typeof clientX === 'number' && clientX > 0 ? clientX : rect.left + rect.width / 2;
+      const vy = typeof clientY === 'number' && clientY > 0 ? clientY : rect.top + rect.height / 2;
+
+      setButtonRipple({
+        id: now,
+        x: vx - rect.left,
+        y: vy - rect.top,
+      });
+      setBurstEvent({ id: now, x: vx, y: vy });
+    } else {
+      setBurstEvent({
+        id: now,
+        x: window.innerWidth / 2,
+        y: window.innerHeight / 2 + 80,
+      });
+    }
+  };
+
+  const handleCardMouseMove = (e: MouseEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100;
+    const y = ((e.clientY - rect.top) / Math.max(rect.height, 1)) * 100;
+    setCardGlowPos({ x, y });
+  };
+
+  const handleLoginSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    triggerLoginEnergyEffect();
+    setError('');
+
+    const trimmedCode = userCode.trim();
+    if (!trimmedCode || !password) {
+      setError('Please enter your User ID and Password.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const data = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          userCode: trimmedCode,
+          password,
+        }),
+      });
+      setAuthToken(data.token);
+      if (data.user.mustChangePassword) {
+        setPendingUser(data.user);
+      } else {
+        onAuthenticated(data.user);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to sign in');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForceChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (newPassword.length < 8) {
+      setError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setError('New passwords do not match.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; user: AuthUser }>('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ newPassword }),
+      });
+      onAuthenticated(res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update password');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const isCardActive = cardHovered || focusedField !== null;
+
+  return (
+    <div className="relative min-h-dvh w-full overflow-hidden bg-[#02050D] text-slate-100 flex items-center justify-center px-4 py-8">
+      <PhysicsLoginBackground
+        cardHovered={cardHovered}
+        cardFocused={focusedField !== null}
+        burstEvent={burstEvent}
+      />
+
+      <main className="relative z-10 w-full max-w-[420px]">
+        <section
+          aria-label="PHYSICS ARENA Login"
+          onMouseEnter={() => setCardHovered(true)}
+          onMouseLeave={() => setCardHovered(false)}
+          onMouseMove={handleCardMouseMove}
+          className={`relative rounded-2xl border backdrop-blur-md transition-all duration-300 overflow-hidden ${
+            isCardActive
+              ? 'border-cyan-400/50 bg-[#071126]/82 shadow-[0_0_55px_rgba(34,211,238,0.2),0_20px_50px_rgba(2,6,23,0.85)]'
+              : 'border-cyan-400/20 bg-[#060E21]/78 shadow-[0_0_32px_rgba(37,99,235,0.14),0_20px_45px_rgba(2,6,23,0.8)]'
+          }`}
+        >
+          {/* Reactive holographic surface glow following pointer */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+            style={{
+              opacity: isCardActive ? 1 : 0.45,
+              background: `radial-gradient(320px circle at ${cardGlowPos.x}% ${cardGlowPos.y}%, rgba(34, 211, 238, 0.14), rgba(59, 130, 246, 0.06) 45%, transparent 72%)`,
+            }}
+          />
+
+          {/* Subtle top specular rim */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/70 to-transparent"
+          />
+
+          <div className="relative p-7 sm:p-9">
+            {pendingUser ? (
+              <div className="space-y-6">
+                <h1 className="font-display text-center text-2xl sm:text-[1.75rem] font-bold tracking-[0.14em] text-white drop-shadow-[0_0_16px_rgba(34,211,238,0.35)]">
+                  PHYSICS ARENA
+                </h1>
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-lg bg-rose-500/15 border border-rose-400/40 text-sm text-rose-200"
+                  >
+                    {error}
+                  </div>
+                )}
+
+                <form onSubmit={handleForceChangePassword} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="new-pass"
+                      className="block text-xs font-medium tracking-wide text-slate-300 mb-1.5"
+                    >
+                      New Password (minimum 8 characters)
+                    </label>
+                    <input
+                      id="new-pass"
+                      type="password"
+                      required
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Enter new personal password"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/80 focus:ring-2 focus:ring-cyan-400/30 focus:shadow-[0_0_22px_rgba(34,211,238,0.22)] transition-all duration-200"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="confirm-pass"
+                      className="block text-xs font-medium tracking-wide text-slate-300 mb-1.5"
+                    >
+                      Confirm New Password
+                    </label>
+                    <input
+                      id="confirm-pass"
+                      type="password"
+                      required
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/80 focus:ring-2 focus:ring-cyan-400/30 focus:shadow-[0_0_22px_rgba(34,211,238,0.22)] transition-all duration-200"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="physics-btn-electric relative w-full h-11 rounded-xl bg-gradient-to-r from-blue-600 via-cyan-500 to-blue-600 text-white font-semibold text-sm tracking-wide shadow-[0_0_24px_rgba(34,211,238,0.28)] hover:shadow-[0_0_32px_rgba(34,211,238,0.45)] transition-all duration-200 disabled:opacity-60 overflow-hidden cursor-pointer"
+                  >
+                    {loading ? 'Updating...' : 'Save Password'}
+                  </button>
+                </form>
+              </div>
+            ) : (
+              <form onSubmit={handleLoginSubmit} noValidate className="space-y-6">
+                <h1
+                  className="font-display text-center text-2xl sm:text-[1.85rem] font-bold tracking-[0.15em] text-white"
+                  style={{
+                    textShadow:
+                      '0 0 22px rgba(34, 211, 238, 0.42), 0 0 8px rgba(59, 130, 246, 0.35)',
+                  }}
+                >
+                  PHYSICS ARENA
+                </h1>
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-xl bg-rose-500/15 border border-rose-400/40 text-xs sm:text-sm text-rose-200 text-center"
+                  >
+                    {error}
+                  </div>
+                )}
+
+                <div className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="login-user-code"
+                      className="block text-xs font-medium tracking-wide text-slate-300 mb-1.5"
+                    >
+                      User ID
+                    </label>
+                    <div className="relative">
+                      <User
+                        aria-hidden="true"
+                        className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 transition-colors duration-200 ${
+                          focusedField === 'user' ? 'text-cyan-300' : 'text-slate-400'
+                        }`}
+                      />
+                      <input
+                        id="login-user-code"
+                        type="text"
+                        autoComplete="username"
+                        required
+                        value={userCode}
+                        onFocus={() => setFocusedField('user')}
+                        onBlur={() => setFocusedField((prev) => (prev === 'user' ? null : prev))}
+                        onChange={(e) => setUserCode(e.target.value.toUpperCase())}
+                        placeholder="Enter User ID"
+                        className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/85 focus:ring-2 focus:ring-cyan-400/35 focus:shadow-[0_0_24px_rgba(34,211,238,0.24)] transition-all duration-200"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="login-password"
+                      className="block text-xs font-medium tracking-wide text-slate-300 mb-1.5"
+                    >
+                      Password
+                    </label>
+                    <div className="relative">
+                      <Lock
+                        aria-hidden="true"
+                        className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 transition-colors duration-200 ${
+                          focusedField === 'password' ? 'text-cyan-300' : 'text-slate-400'
+                        }`}
+                      />
+                      <input
+                        id="login-password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        required
+                        value={password}
+                        onFocus={() => setFocusedField('password')}
+                        onBlur={() =>
+                          setFocusedField((prev) => (prev === 'password' ? null : prev))
+                        }
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter Password"
+                        className="w-full h-11 pl-10 pr-11 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/85 focus:ring-2 focus:ring-cyan-400/35 focus:shadow-[0_0_24px_rgba(34,211,238,0.24)] transition-all duration-200"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowPassword((v) => !v)}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-lg text-slate-400 hover:text-cyan-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50 transition-colors cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  ref={loginBtnRef}
+                  type="submit"
+                  disabled={loading}
+                  onClick={(e) => triggerLoginEnergyEffect(e.clientX, e.clientY)}
+                  className="physics-btn-electric relative w-full h-11 rounded-xl bg-gradient-to-r from-blue-600 via-cyan-500 to-indigo-600 text-white font-semibold text-sm tracking-wider shadow-[0_0_22px_rgba(34,211,238,0.28)] hover:shadow-[0_0_34px_rgba(34,211,238,0.52)] hover:brightness-110 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 transition-all duration-200 disabled:opacity-75 overflow-hidden cursor-pointer flex items-center justify-center gap-2"
+                >
+                  {buttonRipple && (
+                    <span
+                      key={buttonRipple.id}
+                      aria-hidden="true"
+                      className="physics-ripple-ring pointer-events-none absolute w-24 h-24 rounded-full border-2 border-cyan-200/85 bg-cyan-300/25"
+                      style={{
+                        left: `${buttonRipple.x}px`,
+                        top: `${buttonRipple.y}px`,
+                      }}
+                    />
+                  )}
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-cyan-100" />
+                      <span>Signing in...</span>
+                    </>
+                  ) : (
+                    <span>Login</span>
+                  )}
+                </button>
+              </form>
+            )}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

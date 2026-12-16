@@ -1,0 +1,670 @@
+import React, { useEffect, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Audio } from 'expo-av';
+import {
+  AccessibilityInfo,
+  Animated,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import type {
+  ChallengeAnswerFeedback,
+  ChallengeResultSummary,
+  ChallengeSessionStartResponse,
+} from '../../../src/shared/types';
+import { formatChallengeAnswerForDisplay } from '../../../src/shared/physicsRules';
+
+const GAME_SOUND_KEY = 'pa_mobile_game_sound';
+const GAME_SOUND_SOURCES = {
+  correct: require('../../assets/audio/correct.wav'),
+  wrong: require('../../assets/audio/wrong.wav'),
+  victory: require('../../assets/audio/victory.wav'),
+};
+
+interface ChallengeScreenProps {
+  session: ChallengeSessionStartResponse;
+  result: ChallengeResultSummary | null;
+  onCheckAnswer: (answer: {
+    questionId: number;
+    selectedAnswer: string;
+  }) => Promise<ChallengeAnswerFeedback>;
+  onSubmit: (
+    answers: Array<{
+      questionId: number;
+      selectedAnswer: string;
+      timeSpentSeconds: number;
+    }>
+  ) => Promise<void>;
+  onPlayAgain: () => void;
+  onDone: () => void;
+}
+
+function Burst({
+  visible,
+  wrong = false,
+  victory = false,
+  reducedMotion,
+}: {
+  visible: boolean;
+  wrong?: boolean;
+  victory?: boolean;
+  reducedMotion: boolean;
+}) {
+  const progress = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    progress.setValue(0);
+    if (!visible || reducedMotion) return;
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: victory ? 1100 : 680,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [visible, reducedMotion, victory, progress]);
+
+  if (!visible || reducedMotion) return null;
+  const colors = wrong
+    ? ['#fb334f', '#ff6947', '#fca5a5']
+    : victory
+    ? ['#facc15', '#4ade80', '#a3e635', '#67e8f9']
+    : ['#4ade80', '#a3e635', '#bbf7d0'];
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {Array.from({ length: victory ? 26 : 18 }, (_, index) => {
+        const angle = (Math.PI * 2 * index) / (victory ? 26 : 18);
+        const distance = victory ? 100 : 76;
+        const opacity = progress.interpolate({
+          inputRange: [0, 0.12, 1],
+          outputRange: [0, 1, 0],
+        });
+        return (
+          <Animated.View
+            key={index}
+            style={[
+              styles.spark,
+              {
+                backgroundColor: colors[index % colors.length],
+                opacity,
+                transform: [
+                  { translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [0, Math.cos(angle) * distance] }) },
+                  { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [0, Math.sin(angle) * distance] }) },
+                  { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }) },
+                ],
+              },
+            ]}
+          />
+        );
+      })}
+    </View>
+  );
+}
+
+export function ChallengeScreen({
+  session,
+  result,
+  onCheckAnswer,
+  onSubmit,
+  onPlayAgain,
+  onDone,
+}: ChallengeScreenProps) {
+  const [index, setIndex] = useState(0);
+  const [selectedMap, setSelectedMap] = useState<Record<number, string>>({});
+  const [feedbackMap, setFeedbackMap] = useState<Record<number, ChallengeAnswerFeedback>>({});
+  const [timeSpentMap, setTimeSpentMap] = useState<Record<number, number>>({});
+  const [timeLeft, setTimeLeft] = useState(session.timerSeconds);
+  const [checking, setChecking] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [checkError, setCheckError] = useState('');
+  const [showResults, setShowResults] = useState(false);
+  const [victoryAnimationDone, setVictoryAnimationDone] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [soundPreferenceLoaded, setSoundPreferenceLoaded] = useState(false);
+  const [audioError, setAudioError] = useState('');
+  const [feedbackAnimationQuestionId, setFeedbackAnimationQuestionId] = useState<number | null>(null);
+  const pendingRef = useRef(new Set<number>());
+  const activeSoundsRef = useRef<Array<{ unloadAsync: () => Promise<unknown> }>>([]);
+  const currentQuestionIdRef = useRef<number | null>(null);
+  const feedbackScale = useRef(new Animated.Value(0.82)).current;
+  const current = session.questions[index];
+  currentQuestionIdRef.current = current?.id ?? null;
+
+  useEffect(() => {
+    void AccessibilityInfo.isReduceMotionEnabled().then(setReducedMotion);
+    const subscription = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      setReducedMotion
+    );
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    void AsyncStorage.getItem(GAME_SOUND_KEY)
+      .then((value) => setSoundEnabled(value === 'on'))
+      .catch((error: unknown) => {
+        setAudioError(error instanceof Error ? error.message : 'Unable to load sound preferences.');
+      })
+      .finally(() => setSoundPreferenceLoaded(true));
+    return () => {
+      activeSoundsRef.current.forEach((sound) => void sound.unloadAsync());
+      activeSoundsRef.current = [];
+    };
+  }, []);
+
+  const playSound = async (kind: 'correct' | 'wrong' | 'victory') => {
+    if (!soundEnabled || !soundPreferenceLoaded) return;
+    try {
+      await Audio.setAudioModeAsync({
+        playsInSilentModeIOS: false,
+        shouldDuckAndroid: true,
+      });
+      const { sound } = await Audio.Sound.createAsync(GAME_SOUND_SOURCES[kind], {
+        shouldPlay: true,
+        volume: 0.24,
+      });
+      activeSoundsRef.current.push(sound);
+      sound.setOnPlaybackStatusUpdate((status) => {
+        if (status.isLoaded && status.didJustFinish) {
+          activeSoundsRef.current = activeSoundsRef.current.filter((item) => item !== sound);
+          void sound.unloadAsync().catch((error: unknown) => {
+            setAudioError(error instanceof Error ? error.message : 'Unable to release audio.');
+          });
+        } else if (!status.isLoaded && status.error) {
+          setAudioError(status.error);
+        }
+      });
+    } catch (error) {
+      setAudioError(error instanceof Error ? error.message : 'Unable to play the sound effect.');
+    }
+  };
+
+  const toggleSound = async () => {
+    const next = !soundEnabled;
+    try {
+      await AsyncStorage.setItem(GAME_SOUND_KEY, next ? 'on' : 'off');
+      if (next) {
+        await Audio.setAudioModeAsync({
+          playsInSilentModeIOS: false,
+          shouldDuckAndroid: true,
+        });
+      }
+      setSoundEnabled(next);
+      setAudioError('');
+    } catch (error) {
+      setAudioError(error instanceof Error ? error.message : 'Unable to update sound preferences.');
+    }
+  };
+
+  useEffect(() => {
+    setTimeLeft(session.timerSeconds);
+    setCheckError('');
+    setFeedbackAnimationQuestionId(null);
+  }, [index, session.timerSeconds]);
+
+  useEffect(() => {
+    if (result || !current || feedbackMap[current.id] || checking || timeLeft <= 0) return;
+    const tick = setTimeout(() => setTimeLeft((value) => Math.max(0, value - 1)), 1000);
+    return () => clearTimeout(tick);
+  }, [current, checking, feedbackMap, result, timeLeft]);
+
+  useEffect(() => {
+    if (result || timeLeft !== 0 || !current || feedbackMap[current.id]) return;
+    if (index >= session.questions.length - 1) return;
+    const advance = setTimeout(() => setIndex((value) => Math.min(value + 1, session.questions.length - 1)), 850);
+    return () => clearTimeout(advance);
+  }, [timeLeft, current, index, session.questions.length, feedbackMap, result]);
+
+  useEffect(() => {
+    const feedback = current ? feedbackMap[current.id] : undefined;
+    if (!feedback || feedbackAnimationQuestionId !== current?.id || reducedMotion) {
+      feedbackScale.setValue(1);
+      return;
+    }
+    feedbackScale.setValue(0.82);
+    Animated.spring(feedbackScale, {
+      toValue: 1,
+      friction: 4,
+      tension: 90,
+      useNativeDriver: true,
+    }).start();
+  }, [current, feedbackMap, feedbackAnimationQuestionId, reducedMotion, feedbackScale]);
+
+  useEffect(() => {
+    if (result && soundPreferenceLoaded) void playSound('victory');
+  }, [result?.sessionId, soundPreferenceLoaded]);
+
+  if (result) {
+    return (
+      <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+        <View style={styles.victoryCard}>
+          <Burst
+            visible={!showResults && !victoryAnimationDone}
+            victory
+            reducedMotion={reducedMotion}
+          />
+          <Text style={styles.trophy}>🏆</Text>
+          <Text style={styles.victoryKicker}>MISSION COMPLETE</Text>
+          <Text style={styles.heading}>CHALLENGE COMPLETED!</Text>
+          <Pressable onPress={() => void toggleSound()} style={styles.soundToggle}>
+            <Text style={styles.soundToggleText}>{soundEnabled ? '♫ Sound on' : '♫ Sound off'}</Text>
+          </Pressable>
+          {audioError ? <Text accessibilityRole="alert" style={styles.errorText}>{audioError}</Text> : null}
+          <View style={styles.summaryCard}>
+            <Text style={styles.metric}>Final score: {result.academicMarks} / {result.maxAcademicMarks}</Text>
+            <Text style={styles.metric}>Correct: {result.correctCount} · Wrong: {result.wrongCount}</Text>
+            <Text style={styles.metric}>Unanswered: {result.unansweredCount}</Text>
+            <Text style={styles.pointsMetric}>Points earned: +{result.pointsAwarded}</Text>
+          </View>
+          {result.syncStatus === 'pending_sync' ? (
+            <View style={styles.pendingBanner}>
+              <Text style={styles.pendingText}>
+                Saved offline. Points and leaderboard status will sync when you reconnect.
+              </Text>
+            </View>
+          ) : null}
+          <Pressable
+            onPress={() => {
+              setShowResults((value) => !value);
+              setVictoryAnimationDone(true);
+            }}
+            style={styles.primaryBtn}
+          >
+            <Text style={styles.primaryBtnText}>{showResults ? 'Hide Results' : 'View Results'}</Text>
+          </Pressable>
+          <Pressable onPress={onPlayAgain} style={styles.secondaryBtn}>
+            <Text style={styles.secondaryBtnText}>Play Again</Text>
+          </Pressable>
+          <Pressable onPress={onDone} style={styles.secondaryBtn}>
+            <Text style={styles.secondaryBtnText}>Back to Dashboard</Text>
+          </Pressable>
+        </View>
+        {showResults ? (
+          <View style={styles.reviewList}>
+            {result.answers.map((answer, answerIndex) => (
+              <View key={answer.questionId} style={styles.reviewCard}>
+                <Text style={styles.reviewStatus}>
+                  {answer.answerStatus === 'correct'
+                    ? '✓ CORRECT'
+                    : answer.answerStatus === 'wrong'
+                    ? '× WRONG'
+                    : '— UNANSWERED'}{' '}
+                  · QUESTION {answerIndex + 1}
+                </Text>
+                <Text style={styles.prompt}>{answer.prompt}</Text>
+                <Text style={styles.reviewLine}>
+                  Your answer: {formatChallengeAnswerForDisplay(answer.category, answer.selectedAnswer)}
+                </Text>
+                <Text style={styles.correctLine}>
+                  Correct answer: {formatChallengeAnswerForDisplay(answer.category, answer.correctAnswer)}
+                </Text>
+                <Text style={styles.explanation}>{answer.explanation}</Text>
+                <Text style={styles.reviewPoints}>+{answer.pointsEarned} points</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </ScrollView>
+    );
+  }
+
+  if (!current) return null;
+  const feedback = feedbackMap[current.id];
+  const isLocked = Boolean(feedback || checking || timeLeft === 0);
+
+  const checkAnswer = async (option: string) => {
+    if (pendingRef.current.has(current.id) || feedbackMap[current.id] || timeLeft === 0) return;
+    pendingRef.current.add(current.id);
+    setSelectedMap((previous) => ({ ...previous, [current.id]: option }));
+    setChecking(true);
+    setCheckError('');
+    try {
+      const answerFeedback = await onCheckAnswer({
+        questionId: current.id,
+        selectedAnswer: option,
+      });
+      setTimeSpentMap((previous) => ({
+        ...previous,
+        [current.id]: Math.max(0, session.timerSeconds - timeLeft),
+      }));
+      setFeedbackMap((previous) => ({ ...previous, [current.id]: answerFeedback }));
+      if (currentQuestionIdRef.current === current.id) {
+        setFeedbackAnimationQuestionId(current.id);
+      }
+      void playSound(answerFeedback.answerStatus);
+    } catch (error) {
+      setCheckError(error instanceof Error ? error.message : 'Unable to check this answer.');
+    } finally {
+      pendingRef.current.delete(current.id);
+      setChecking(false);
+    }
+  };
+
+  const finish = async () => {
+    if (submitting) return;
+    const payload = session.questions.map((question) => ({
+      questionId: question.id,
+      selectedAnswer: selectedMap[question.id] ?? '',
+      timeSpentSeconds: timeSpentMap[question.id] ?? 0,
+    }));
+    setSubmitting(true);
+    setCheckError('');
+    try {
+      await onSubmit(payload);
+    } catch (error) {
+      setCheckError(error instanceof Error ? error.message : 'Unable to submit this challenge.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.kicker}>{session.category.replace(/_/g, ' ').toUpperCase()}</Text>
+          <Text style={styles.progress}>Question {index + 1} / {session.questions.length}</Text>
+        </View>
+        <View style={[styles.timerBadge, timeLeft <= 5 && styles.timerBadgeLow]}>
+          <Text style={[styles.timer, timeLeft <= 5 && styles.timerLow]}>{timeLeft}s</Text>
+        </View>
+      </View>
+      <View style={styles.gameUtilityRow}>
+        <Pressable onPress={() => void toggleSound()} style={styles.soundToggle}>
+          <Text style={styles.soundToggleText}>{soundEnabled ? '♫ Sound on' : '♫ Sound off'}</Text>
+        </Pressable>
+        {audioError ? <Text accessibilityRole="alert" style={styles.errorText}>{audioError}</Text> : null}
+      </View>
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${((index + 1) / session.questions.length) * 100}%` }]} />
+      </View>
+
+      <View style={styles.questionCard}>
+        <Text style={styles.questionLabel}>{current.difficulty.toUpperCase()} · PHYSICS CHALLENGE</Text>
+        <Text style={styles.prompt}>{current.prompt}</Text>
+        {current.formulaLatex ? <Text style={styles.formula}>{current.formulaLatex}</Text> : null}
+
+        <View style={styles.options}>
+          {current.options.map((option, optionIndex) => {
+            const selected = selectedMap[current.id] === option;
+            const correct = feedback?.answerStatus === 'correct'
+              ? selected
+              : feedback?.correctAnswer.toLowerCase() === option.toLowerCase();
+            const wrong = feedback?.answerStatus === 'wrong' && selected;
+            return (
+              <View key={`${current.id}-${optionIndex}`} style={styles.optionFeedbackGroup}>
+                <Pressable
+                  disabled={isLocked}
+                  onPress={() => void checkAnswer(option)}
+                  style={({ pressed }) => [
+                    styles.optionBtn,
+                    pressed && !isLocked && styles.optionPressed,
+                    selected && !feedback && styles.optionActive,
+                    correct && styles.optionCorrect,
+                    wrong && styles.optionWrong,
+                  ]}
+                >
+                  <Text style={styles.optionLetter}>{String.fromCharCode(65 + optionIndex)}</Text>
+                  <Text style={styles.optionText}>{option}</Text>
+                  {correct ? <Text style={styles.optionMark}>✓</Text> : null}
+                  {wrong ? <Text style={styles.optionMark}>×</Text> : null}
+                </Pressable>
+                {wrong && feedback ? (
+                  <Text accessibilityRole="text" style={styles.inlineCorrectAnswer}>
+                    Correct answer: {formatChallengeAnswerForDisplay(feedback.category, feedback.correctAnswer)}
+                  </Text>
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+
+        {checking ? <Text style={styles.checkingText}>Checking with the challenge server…</Text> : null}
+        {checkError ? <Text accessibilityRole="alert" style={styles.errorText}>{checkError}</Text> : null}
+        {feedback ? (
+          <Animated.View
+            style={[
+              styles.feedbackCard,
+              feedback.answerStatus === 'correct' ? styles.feedbackCorrect : styles.feedbackWrong,
+              { transform: [{ scale: feedbackScale }] },
+            ]}
+          >
+            <Burst
+              visible={feedbackAnimationQuestionId === current.id}
+              wrong={feedback.answerStatus === 'wrong'}
+              reducedMotion={reducedMotion}
+            />
+            <Text style={styles.feedbackTitle}>
+              {feedback.answerStatus === 'correct' ? '✓ CORRECT ANSWER!' : '× WRONG ANSWER!'}
+            </Text>
+            {feedback.answerStatus === 'correct' ? (
+              <Text style={styles.pointsEarned}>+{feedback.pointsEarned} POINTS</Text>
+            ) : (
+              <>
+                <Text style={styles.explanation}>{feedback.explanation}</Text>
+                <Text style={styles.pointsEarned}>+{feedback.pointsEarned} POINTS</Text>
+              </>
+            )}
+          </Animated.View>
+        ) : null}
+        {timeLeft === 0 ? (
+          <Text style={styles.timeoutText}>TIME EXPIRED · This question will be unanswered.</Text>
+        ) : null}
+      </View>
+
+      <View style={styles.actions}>
+        <Pressable
+          disabled={index === 0 || checking}
+          onPress={() => setIndex((value) => Math.max(0, value - 1))}
+          style={[styles.secondaryBtn, (index === 0 || checking) && styles.disabledBtn]}
+        >
+          <Text style={styles.secondaryBtnText}>Previous</Text>
+        </Pressable>
+        {index + 1 < session.questions.length ? (
+          <Pressable
+            disabled={checking || timeLeft === 0}
+            onPress={() => setIndex((value) => Math.min(value + 1, session.questions.length - 1))}
+            style={[styles.primaryBtn, (checking || timeLeft === 0) && styles.disabledBtn]}
+          >
+            <Text style={styles.primaryBtnText}>Next Question</Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            disabled={checking || submitting}
+            onPress={() => void finish()}
+            style={[styles.primaryBtn, (checking || submitting) && styles.disabledBtn]}
+          >
+            <Text style={styles.primaryBtnText}>{submitting ? 'Grading challenge…' : 'Submit Challenge'}</Text>
+          </Pressable>
+        )}
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#050816' },
+  content: { padding: 18, gap: 16, paddingTop: 28, paddingBottom: 36 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  kicker: { color: '#67E8F9', fontSize: 10, fontWeight: '800', letterSpacing: 1.8 },
+  progress: { color: '#F8FAFC', fontSize: 18, fontWeight: '800', marginTop: 4 },
+  timerBadge: {
+    minWidth: 58,
+    alignItems: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(34, 211, 238, 0.36)',
+    backgroundColor: 'rgba(8, 145, 178, 0.12)',
+  },
+  timerBadgeLow: { borderColor: 'rgba(251, 146, 60, 0.68)', backgroundColor: 'rgba(154, 52, 18, 0.24)' },
+  timer: { color: '#67E8F9', fontSize: 15, fontWeight: '900' },
+  timerLow: { color: '#FDBA74' },
+  progressTrack: { height: 5, borderRadius: 8, backgroundColor: '#1E293B', overflow: 'hidden' },
+  progressFill: { height: 5, borderRadius: 8, backgroundColor: '#22D3EE' },
+  questionCard: {
+    position: 'relative',
+    overflow: 'hidden',
+    backgroundColor: '#0B1426',
+    borderWidth: 1,
+    borderColor: 'rgba(103, 232, 249, 0.2)',
+    borderRadius: 18,
+    padding: 18,
+    gap: 16,
+  },
+  questionLabel: { color: '#94A3B8', fontSize: 10, fontWeight: '700', letterSpacing: 1.3 },
+  prompt: { color: '#F8FAFC', fontSize: 18, fontWeight: '700', lineHeight: 27 },
+  formula: {
+    color: '#A5F3FC',
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#07101F',
+  },
+  options: { gap: 10 },
+  optionFeedbackGroup: { gap: 6 },
+  optionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#080F1D',
+    borderWidth: 1,
+    borderColor: '#26354B',
+    borderRadius: 13,
+    padding: 14,
+  },
+  optionPressed: { transform: [{ scale: 0.985 }], borderColor: '#22D3EE' },
+  optionActive: { borderColor: '#22D3EE', backgroundColor: 'rgba(34, 211, 238, 0.1)' },
+  optionCorrect: { borderColor: '#4ADE80', backgroundColor: 'rgba(22, 101, 52, 0.34)' },
+  optionWrong: { borderColor: '#FB7185', backgroundColor: 'rgba(127, 29, 29, 0.32)' },
+  optionLetter: {
+    color: '#A5F3FC',
+    fontSize: 12,
+    fontWeight: '900',
+    textAlign: 'center',
+    overflow: 'hidden',
+    width: 25,
+    height: 25,
+    lineHeight: 25,
+    borderRadius: 8,
+    backgroundColor: 'rgba(8, 145, 178, 0.18)',
+  },
+  optionText: { flex: 1, color: '#E2E8F0', fontSize: 14, lineHeight: 20 },
+  optionMark: { color: '#BBF7D0', fontSize: 18, fontWeight: '900' },
+  inlineCorrectAnswer: {
+    alignSelf: 'flex-start',
+    color: '#A7F3D0',
+    fontSize: 12,
+    fontWeight: '700',
+    paddingHorizontal: 10,
+  },
+  checkingText: { color: '#67E8F9', fontSize: 12, fontWeight: '700' },
+  errorText: { color: '#FCA5A5', fontSize: 12 },
+  feedbackCard: {
+    position: 'relative',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+    gap: 7,
+  },
+  feedbackCorrect: { borderColor: 'rgba(74, 222, 128, 0.75)', backgroundColor: 'rgba(20, 83, 45, 0.32)' },
+  feedbackWrong: { borderColor: 'rgba(248, 113, 113, 0.7)', backgroundColor: 'rgba(127, 29, 29, 0.3)' },
+  feedbackTitle: { color: '#F0FDF4', fontSize: 13, fontWeight: '900', letterSpacing: 1 },
+  pointsEarned: { color: '#BBF7D0', fontSize: 11, fontWeight: '900', letterSpacing: 1 },
+  correctLine: { color: '#A7F3D0', fontSize: 13, fontWeight: '700' },
+  explanation: { color: '#CBD5E1', fontSize: 12, lineHeight: 18 },
+  timeoutText: { color: '#FDA4AF', fontSize: 11, fontWeight: '900', letterSpacing: 1 },
+  actions: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
+  primaryBtn: {
+    flex: 1,
+    backgroundColor: '#22D3EE',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  primaryBtnText: { color: '#04111D', fontWeight: '900', fontSize: 13 },
+  secondaryBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#334155',
+    backgroundColor: '#0B1426',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  secondaryBtnText: { color: '#CBD5E1', fontWeight: '800', fontSize: 13 },
+  disabledBtn: { opacity: 0.5 },
+  victoryCard: {
+    position: 'relative',
+    overflow: 'hidden',
+    alignItems: 'center',
+    gap: 13,
+    borderWidth: 1,
+    borderColor: 'rgba(74, 222, 128, 0.26)',
+    borderRadius: 20,
+    padding: 20,
+    backgroundColor: '#08131D',
+  },
+  trophy: { fontSize: 54 },
+  victoryKicker: { color: '#86EFAC', fontSize: 10, fontWeight: '900', letterSpacing: 2 },
+  heading: { color: '#F0FDF4', fontSize: 22, fontWeight: '900', textAlign: 'center' },
+  summaryCard: {
+    width: '100%',
+    backgroundColor: '#0D1A27',
+    borderRadius: 14,
+    padding: 15,
+    gap: 9,
+    borderWidth: 1,
+    borderColor: '#1E3A3A',
+  },
+  metric: { color: '#E2E8F0', fontSize: 14, fontWeight: '700' },
+  pointsMetric: { color: '#67E8F9', fontSize: 15, fontWeight: '900' },
+  pendingBanner: {
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.35)',
+    borderRadius: 12,
+    padding: 12,
+  },
+  pendingText: { color: '#FBBF24', fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  reviewList: { gap: 10 },
+  reviewCard: {
+    backgroundColor: '#0B1426',
+    borderWidth: 1,
+    borderColor: '#24344A',
+    borderRadius: 14,
+    padding: 14,
+    gap: 8,
+  },
+  reviewStatus: { color: '#67E8F9', fontSize: 10, fontWeight: '900', letterSpacing: 1 },
+  reviewLine: { color: '#CBD5E1', fontSize: 12 },
+  reviewPoints: { color: '#A5F3FC', fontSize: 11, fontWeight: '900' },
+  gameUtilityRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  soundToggle: {
+    alignSelf: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(103, 232, 249, 0.3)',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: 'rgba(8, 145, 178, 0.1)',
+  },
+  soundToggleText: { color: '#A5F3FC', fontSize: 11, fontWeight: '800' },
+  spark: {
+    position: 'absolute',
+    left: '50%',
+    top: '50%',
+    width: 5,
+    height: 5,
+    borderRadius: 4,
+  },
+});

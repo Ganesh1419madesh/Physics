@@ -1,0 +1,38 @@
+{
+  "expo": {
+    "name": "PHYSICS ARENA",
+    "slug": "physics-arena",
+    "version": "1.0.0",
+    "orientation": "default",
+    "scheme": "physicsarena",
+    "userInterfaceStyle": "dark",
+    "icon": "../public/pwa-512x512.png",
+    "splash": {
+      "image": "../public/pwa-512x512.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#060B18"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "edu.physicsarena.app",
+      "buildNumber": "1.0.0",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "edu.physicsarena.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "../public/pwa-maskable-512x512.png",
+        "backgroundColor": "#060B18"
+      }
+    },
+    "extra": {
+      "apiBaseUrl": "https://your-physics-arena-backend.example.com"
+    },
+    "plugins": [
+      "expo-asset"
+    ]
+  }
+}

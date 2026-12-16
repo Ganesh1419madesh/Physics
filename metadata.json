@@ -1,0 +1,6 @@
+{
+  "name": "Physics Arena",
+  "description": "Advanced college physics learning, interactive simulations, multi-mode challenges, and academic analytics platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
