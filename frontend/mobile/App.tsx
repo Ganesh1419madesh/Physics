@@ -3,6 +3,10 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import NetInfo from '@react-native-community/netinfo';
 import { StatusBar } from 'expo-status-bar';
+import {
+  allowScreenCaptureAsync,
+  preventScreenCaptureAsync,
+} from 'expo-screen-capture';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { createPhysicsArenaClient } from '../src/shared/apiClient';
 import type { OfflineChallengeOutboxItem, OfflineLearningPack } from '../src/shared/offlineSync';
@@ -47,6 +51,15 @@ export default function App() {
   const [outbox, setOutbox] = useState<OfflineChallengeOutboxItem[]>([]);
   const [session, setSession] = useState<ChallengeSessionStartResponse | null>(null);
   const [result, setResult] = useState<ChallengeResultSummary | null>(null);
+
+  useEffect(() => {
+    if (!session || result) return;
+
+    void preventScreenCaptureAsync();
+    return () => {
+      void allowScreenCaptureAsync();
+    };
+  }, [session, result]);
 
   useEffect(() => {
     const unsub = NetInfo.addEventListener((state) => {

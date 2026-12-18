@@ -27,6 +27,7 @@ function createWindow() {
     minHeight: 620,
     title: 'PHYSICS ARENA',
     backgroundColor: '#050816',
+    contentProtection: true,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
