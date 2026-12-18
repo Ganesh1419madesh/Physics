@@ -7,6 +7,7 @@ import { createServer as createViteServer } from 'vite';
 import { getDb } from './server/db.ts';
 import { seedDatabaseIfEmpty } from './server/seed.ts';
 import { registerRoutes } from './server/routes.ts';
+import { startAiJobWorker } from './server/aiService.ts';
 
 dotenv.config({ path: path.resolve(process.cwd(), 'backend', '.env') });
 
@@ -27,9 +28,13 @@ async function startServer() {
   });
 
   const db = getDb();
-  seedDatabaseIfEmpty(db);
+  const seedDisabledMarker = path.join(process.cwd(), 'backend', 'data', '.seed-disabled');
+  if (!fs.existsSync(seedDisabledMarker)) {
+    seedDatabaseIfEmpty(db);
+  }
 
   registerRoutes(app, db);
+  startAiJobWorker(db);
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {

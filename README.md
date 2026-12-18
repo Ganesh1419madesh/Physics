@@ -18,3 +18,21 @@ View your app in AI Studio: https://ai.studio/apps/2298be4f-9ea3-4042-9775-8bbb6
 2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
 3. Run the app:
    `npm run dev`
+
+## Administrator AI Center
+
+The AI Center is available from the Admin Console. To enable its assistant, question
+generation, document analysis, performance analysis, recommendations, and report
+summaries, add an OpenAI API key to `backend/.env` and restart the server:
+
+```env
+OPENAI_API_KEY=your-server-side-api-key
+OPENAI_MODEL=gpt-6.2-sol
+```
+
+Never add the API key to frontend environment variables or commit it to source
+control. Optional `OPENAI_INPUT_USD_PER_1M` and `OPENAI_OUTPUT_USD_PER_1M`
+settings enable estimated usage costs; token counts are tracked without them.
+Generated questions and student recommendations remain pending until an
+administrator reviews them. Analytics are calculated from the existing SQLite
+records, and unavailable semester/faculty fields are reported as data limitations.

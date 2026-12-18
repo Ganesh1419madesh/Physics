@@ -1,6 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Audio } from 'expo-av';
 import {
   AccessibilityInfo,
   Animated,
@@ -16,13 +14,13 @@ import type {
   ChallengeSessionStartResponse,
 } from '../../../src/shared/types';
 import { formatChallengeAnswerForDisplay } from '../../../src/shared/physicsRules';
-
-const GAME_SOUND_KEY = 'pa_mobile_game_sound';
-const GAME_SOUND_SOURCES = {
-  correct: require('../../assets/audio/correct.wav'),
-  wrong: require('../../assets/audio/wrong.wav'),
-  victory: require('../../assets/audio/victory.wav'),
-};
+import {
+  loadMobileGameFeedbackPreferences,
+  playMobileGameSound,
+  saveMobileGameFeedbackPreferences,
+  stopMobileGameSound,
+  vibrateForMobileGameFeedback,
+} from '../services/gameFeedbackMobile';
 
 interface ChallengeScreenProps {
   session: ChallengeSessionStartResponse;
@@ -124,14 +122,17 @@ export function ChallengeScreen({
   const [showResults, setShowResults] = useState(false);
   const [victoryAnimationDone, setVictoryAnimationDone] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [vibrationEnabled, setVibrationEnabled] = useState(true);
   const [soundPreferenceLoaded, setSoundPreferenceLoaded] = useState(false);
   const [audioError, setAudioError] = useState('');
   const [feedbackAnimationQuestionId, setFeedbackAnimationQuestionId] = useState<number | null>(null);
+  const [feedbackOverlay, setFeedbackOverlay] = useState<{ kind: 'correct' | 'wrong'; id: number } | null>(null);
   const pendingRef = useRef(new Set<number>());
-  const activeSoundsRef = useRef<Array<{ unloadAsync: () => Promise<unknown> }>>([]);
+  const feedbackOverlayIdRef = useRef(0);
   const currentQuestionIdRef = useRef<number | null>(null);
   const feedbackScale = useRef(new Animated.Value(0.82)).current;
+  const feedbackBorderOpacity = useRef(new Animated.Value(0)).current;
   const current = session.questions[index];
   currentQuestionIdRef.current = current?.id ?? null;
 
@@ -145,40 +146,24 @@ export function ChallengeScreen({
   }, []);
 
   useEffect(() => {
-    void AsyncStorage.getItem(GAME_SOUND_KEY)
-      .then((value) => setSoundEnabled(value === 'on'))
+    void loadMobileGameFeedbackPreferences()
+      .then((preferences) => {
+        setSoundEnabled(preferences.soundEnabled);
+        setVibrationEnabled(preferences.vibrationEnabled);
+      })
       .catch((error: unknown) => {
-        setAudioError(error instanceof Error ? error.message : 'Unable to load sound preferences.');
+        setAudioError(error instanceof Error ? error.message : 'Unable to load feedback settings.');
       })
       .finally(() => setSoundPreferenceLoaded(true));
     return () => {
-      activeSoundsRef.current.forEach((sound) => void sound.unloadAsync());
-      activeSoundsRef.current = [];
+      void stopMobileGameSound().catch(() => undefined);
     };
   }, []);
 
   const playSound = async (kind: 'correct' | 'wrong' | 'victory') => {
     if (!soundEnabled || !soundPreferenceLoaded) return;
     try {
-      await Audio.setAudioModeAsync({
-        playsInSilentModeIOS: false,
-        shouldDuckAndroid: true,
-      });
-      const { sound } = await Audio.Sound.createAsync(GAME_SOUND_SOURCES[kind], {
-        shouldPlay: true,
-        volume: 0.24,
-      });
-      activeSoundsRef.current.push(sound);
-      sound.setOnPlaybackStatusUpdate((status) => {
-        if (status.isLoaded && status.didJustFinish) {
-          activeSoundsRef.current = activeSoundsRef.current.filter((item) => item !== sound);
-          void sound.unloadAsync().catch((error: unknown) => {
-            setAudioError(error instanceof Error ? error.message : 'Unable to release audio.');
-          });
-        } else if (!status.isLoaded && status.error) {
-          setAudioError(status.error);
-        }
-      });
+      await playMobileGameSound(kind);
     } catch (error) {
       setAudioError(error instanceof Error ? error.message : 'Unable to play the sound effect.');
     }
@@ -187,17 +172,28 @@ export function ChallengeScreen({
   const toggleSound = async () => {
     const next = !soundEnabled;
     try {
-      await AsyncStorage.setItem(GAME_SOUND_KEY, next ? 'on' : 'off');
-      if (next) {
-        await Audio.setAudioModeAsync({
-          playsInSilentModeIOS: false,
-          shouldDuckAndroid: true,
-        });
-      }
+      await saveMobileGameFeedbackPreferences({
+        soundEnabled: next,
+        vibrationEnabled,
+      });
       setSoundEnabled(next);
       setAudioError('');
     } catch (error) {
       setAudioError(error instanceof Error ? error.message : 'Unable to update sound preferences.');
+    }
+  };
+
+  const toggleVibration = async () => {
+    const next = !vibrationEnabled;
+    try {
+      await saveMobileGameFeedbackPreferences({
+        soundEnabled,
+        vibrationEnabled: next,
+      });
+      setVibrationEnabled(next);
+      setAudioError('');
+    } catch (error) {
+      setAudioError(error instanceof Error ? error.message : 'Unable to update vibration preferences.');
     }
   };
 
@@ -239,8 +235,34 @@ export function ChallengeScreen({
     if (result && soundPreferenceLoaded) void playSound('victory');
   }, [result?.sessionId, soundPreferenceLoaded]);
 
+  useEffect(() => {
+    if (!feedbackOverlay) return;
+    feedbackBorderOpacity.setValue(reducedMotion ? 1 : 0);
+    const animation = reducedMotion
+      ? null
+      : Animated.sequence([
+          Animated.timing(feedbackBorderOpacity, {
+            toValue: 1,
+            duration: 120,
+            useNativeDriver: true,
+          }),
+          Animated.timing(feedbackBorderOpacity, {
+            toValue: 0,
+            duration: 780,
+            useNativeDriver: true,
+          }),
+        ]);
+    animation?.start();
+    const timeout = setTimeout(() => setFeedbackOverlay(null), 900);
+    return () => {
+      clearTimeout(timeout);
+      animation?.stop();
+    };
+  }, [feedbackOverlay, feedbackBorderOpacity, reducedMotion]);
+
   if (result) {
     return (
+      <View style={styles.screenContainer}>
       <ScrollView style={styles.root} contentContainerStyle={styles.content}>
         <View style={styles.victoryCard}>
           <Burst
@@ -251,8 +273,11 @@ export function ChallengeScreen({
           <Text style={styles.trophy}>🏆</Text>
           <Text style={styles.victoryKicker}>MISSION COMPLETE</Text>
           <Text style={styles.heading}>CHALLENGE COMPLETED!</Text>
-          <Pressable onPress={() => void toggleSound()} style={styles.soundToggle}>
+          <Pressable disabled={!soundPreferenceLoaded} onPress={() => void toggleSound()} style={styles.soundToggle}>
             <Text style={styles.soundToggleText}>{soundEnabled ? '♫ Sound on' : '♫ Sound off'}</Text>
+          </Pressable>
+          <Pressable disabled={!soundPreferenceLoaded} onPress={() => void toggleVibration()} style={styles.soundToggle}>
+            <Text style={styles.soundToggleText}>{vibrationEnabled ? 'Vibration on' : 'Vibration off'}</Text>
           </Pressable>
           {audioError ? <Text accessibilityRole="alert" style={styles.errorText}>{audioError}</Text> : null}
           <View style={styles.summaryCard}>
@@ -310,6 +335,7 @@ export function ChallengeScreen({
           </View>
         ) : null}
       </ScrollView>
+      </View>
     );
   }
 
@@ -333,10 +359,16 @@ export function ChallengeScreen({
         [current.id]: Math.max(0, session.timerSeconds - timeLeft),
       }));
       setFeedbackMap((previous) => ({ ...previous, [current.id]: answerFeedback }));
+      feedbackOverlayIdRef.current += 1;
+      setFeedbackOverlay({ kind: answerFeedback.answerStatus, id: feedbackOverlayIdRef.current });
       if (currentQuestionIdRef.current === current.id) {
         setFeedbackAnimationQuestionId(current.id);
       }
       void playSound(answerFeedback.answerStatus);
+      vibrateForMobileGameFeedback(
+        answerFeedback.answerStatus,
+        soundPreferenceLoaded && vibrationEnabled
+      );
     } catch (error) {
       setCheckError(error instanceof Error ? error.message : 'Unable to check this answer.');
     } finally {
@@ -364,6 +396,7 @@ export function ChallengeScreen({
   };
 
   return (
+    <View style={styles.screenContainer}>
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
       <View style={styles.header}>
         <View>
@@ -375,8 +408,11 @@ export function ChallengeScreen({
         </View>
       </View>
       <View style={styles.gameUtilityRow}>
-        <Pressable onPress={() => void toggleSound()} style={styles.soundToggle}>
+        <Pressable disabled={!soundPreferenceLoaded} onPress={() => void toggleSound()} style={styles.soundToggle}>
           <Text style={styles.soundToggleText}>{soundEnabled ? '♫ Sound on' : '♫ Sound off'}</Text>
+        </Pressable>
+        <Pressable disabled={!soundPreferenceLoaded} onPress={() => void toggleVibration()} style={styles.soundToggle}>
+          <Text style={styles.soundToggleText}>{vibrationEnabled ? 'Vibration on' : 'Vibration off'}</Text>
         </Pressable>
         {audioError ? <Text accessibilityRole="alert" style={styles.errorText}>{audioError}</Text> : null}
       </View>
@@ -484,11 +520,54 @@ export function ChallengeScreen({
         )}
       </View>
     </ScrollView>
+    {feedbackOverlay ? (
+      <Animated.View
+        key={feedbackOverlay.id}
+        pointerEvents="none"
+        accessible
+        accessibilityLiveRegion={feedbackOverlay.kind === 'correct' ? 'polite' : 'assertive'}
+        accessibilityLabel={feedbackOverlay.kind === 'correct' ? 'Correct answer!' : 'Incorrect answer'}
+        style={[
+          styles.feedbackOverlay,
+          feedbackOverlay.kind === 'correct'
+            ? styles.feedbackOverlayCorrect
+            : styles.feedbackOverlayWrong,
+          { opacity: feedbackBorderOpacity },
+        ]}
+      >
+        <Text style={styles.feedbackOverlayText}>
+          {feedbackOverlay.kind === 'correct' ? 'Correct answer!' : 'Incorrect answer'}
+        </Text>
+      </Animated.View>
+    ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  screenContainer: { flex: 1, position: 'relative', backgroundColor: '#050816' },
   root: { flex: 1, backgroundColor: '#050816' },
+  feedbackOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    borderWidth: 7,
+    alignItems: 'center',
+    paddingTop: 70,
+    zIndex: 99,
+  },
+  feedbackOverlayCorrect: { borderColor: '#4ADE80' },
+  feedbackOverlayWrong: { borderColor: '#FB5365' },
+  feedbackOverlayText: {
+    overflow: 'hidden',
+    color: '#F8FAFC',
+    backgroundColor: '#08131D',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 22,
+    paddingHorizontal: 15,
+    paddingVertical: 8,
+    fontSize: 12,
+    fontWeight: '800',
+  },
   content: { padding: 18, gap: 16, paddingTop: 28, paddingBottom: 36 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   kicker: { color: '#67E8F9', fontSize: 10, fontWeight: '800', letterSpacing: 1.8 },

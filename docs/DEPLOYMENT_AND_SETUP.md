@@ -16,10 +16,10 @@ Copy `.env.example` to `.env` and configure secrets on the server only (never ex
 - `SUPABASE_SERVICE_ROLE_KEY`, `MYSQL_URL` (optional): Server-only infrastructure credentials.
 
 ## 3. Sample Accounts
-- **Student (Already Onboarded)**: `BU24PHY002` / `Physics@2026` (DOB: `2006-08-21`)
+- **Student (Already Onboarded)**: `BU24PHY002` / `Physics@2026` (DOB: `2006-08-21`, demo seed only)
 - **Student (First-Login Forced Password Change)**: `BU24PHY001` / `2006-04-15`
 - **Faculty**: `FAC001` / `Faculty@2026`
-- **Admin**: `ADMIN001` (Use `ADMIN_DEFAULT_PASSCODE`, Supabase Admin credentials, or inline First-Run Admin Setup)
+- **Admin**: `ADMIN001` (demo seed only; an empty database requires the one-time setup passcode `ADMIN_DEFAULT_PASSCODE` and creates a new admin password)
 
 ## 4. Localhost Execution
 ```bash
@@ -28,6 +28,8 @@ cp .env.example .env
 npm run dev
 ```
 Open `http://localhost:3000`.
+
+The server seeds demonstration users and content when the database has no academic years. After an intentional full reset, `backend/data/.seed-disabled` keeps that database empty; remove the marker only if you want demo data seeded again. New videos are saved as drafts and remain hidden from students until an admin publishes them.
 
 ## 5. Production Build & Automated Testing
 ```bash

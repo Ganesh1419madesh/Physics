@@ -13,6 +13,7 @@ import type {
   ChallengeResultSummary,
   ChallengeSessionStartResponse,
   PhysicsUnit,
+  StudyMaterial,
 } from './types';
 
 export interface OfflinePackQuestion extends ChallengeQuestionClient {
@@ -31,6 +32,7 @@ export interface OfflineLearningPack {
   years: AcademicYear[];
   units: PhysicsUnit[];
   questions: OfflinePackQuestion[];
+  studyMaterials?: StudyMaterial[];
 }
 
 export interface OfflineChallengeOutboxItem {

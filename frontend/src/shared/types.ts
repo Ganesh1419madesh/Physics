@@ -43,6 +43,42 @@ export interface LearningMaterial {
   content: string;
 }
 
+export interface StudyMaterial {
+  id: number;
+  academicYearId: number;
+  academicYearName?: string;
+  unitId: number | null;
+  unitName?: string | null;
+  semester: string | null;
+  topic: string;
+  title: string;
+  summary: string;
+  content: string;
+  sourceFilename: string;
+  fileType: string;
+  status?: 'draft' | 'published';
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface QuestionImportDraft {
+  id: number;
+  academicYearId: number;
+  academicYearName: string;
+  unitId: number | null;
+  semester: string | null;
+  topic: string;
+  category: Extract<ChallengeCategory, 'physics_quiz' | 'true_false'>;
+  difficulty: Exclude<Difficulty, 'mixed'> | null;
+  prompt: string;
+  options: string[];
+  correctAnswer: string | null;
+  explanation: string | null;
+  sourceFilename: string;
+  status: 'draft' | 'published' | 'rejected';
+  unitName: string | null;
+}
+
 export interface PhysicsUnit {
   id: number;
   academicYearId: number;
@@ -253,6 +289,16 @@ export interface StudentDashboardData {
     accuracyPct: number;
     submittedAt: string;
   }>;
+  aiRecommendations?: Array<{
+    id: number;
+    unitId: number;
+    unitName: string;
+    focus: string;
+    reason: string;
+    activities: string[];
+    difficulty: string;
+  }>;
+  studyMaterials?: StudyMaterial[];
   weeklyLeaderboard: LeaderboardEntry[];
   monthlyLeaderboard: LeaderboardEntry[];
   videos: Array<{

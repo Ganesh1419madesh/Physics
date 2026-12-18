@@ -116,6 +116,56 @@ function initSchema(db: DatabaseSync): void {
       FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL
     );
 
+    CREATE TABLE IF NOT EXISTS study_materials (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      academic_year_id INTEGER NOT NULL,
+      unit_id INTEGER,
+      semester TEXT,
+      topic TEXT NOT NULL,
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      content TEXT NOT NULL,
+      source_filename TEXT NOT NULL DEFAULT '',
+      file_type TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
+      uploaded_by INTEGER,
+      reviewed_by INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      reviewed_at TEXT,
+      FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE CASCADE,
+      FOREIGN KEY (unit_id) REFERENCES physics_units(id) ON DELETE SET NULL,
+      FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS question_import_drafts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      academic_year_id INTEGER NOT NULL,
+      unit_id INTEGER,
+      semester TEXT,
+      topic TEXT NOT NULL,
+      category TEXT NOT NULL CHECK (category IN ('physics_quiz', 'true_false')),
+      difficulty TEXT CHECK (difficulty IN ('easy', 'medium', 'difficult')),
+      prompt TEXT NOT NULL,
+      options_json TEXT NOT NULL,
+      correct_answer TEXT,
+      explanation TEXT,
+      source_filename TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'rejected')),
+      published_question_id INTEGER,
+      uploaded_by INTEGER,
+      reviewed_by INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      reviewed_at TEXT,
+      FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE CASCADE,
+      FOREIGN KEY (unit_id) REFERENCES physics_units(id) ON DELETE SET NULL,
+      FOREIGN KEY (published_question_id) REFERENCES questions(id) ON DELETE SET NULL,
+      FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
     CREATE TABLE IF NOT EXISTS document_imports (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       filename TEXT NOT NULL,
@@ -234,6 +284,7 @@ function initSchema(db: DatabaseSync): void {
       topic_tag TEXT NOT NULL DEFAULT 'Lecture',
       created_by INTEGER,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
       FOREIGN KEY (academic_year_id) REFERENCES academic_years(id),
       FOREIGN KEY (unit_id) REFERENCES physics_units(id)
     );
@@ -284,11 +335,134 @@ function initSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS ai_conversations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_by INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_type TEXT NOT NULL CHECK (job_type IN (
+        'assistant',
+        'question_generation',
+        'document_analysis',
+        'performance',
+        'recommendations',
+        'report'
+      )),
+      status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
+      requested_by INTEGER NOT NULL,
+      conversation_id INTEGER,
+      input_json TEXT NOT NULL,
+      result_json TEXT,
+      error_code TEXT,
+      error_message TEXT,
+      model TEXT,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      estimated_cost_usd REAL,
+      cancel_requested INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      started_at TEXT,
+      completed_at TEXT,
+      FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      conversation_id INTEGER NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL,
+      original_filename TEXT NOT NULL,
+      file_hash TEXT NOT NULL,
+      file_type TEXT NOT NULL,
+      extracted_characters INTEGER NOT NULL DEFAULT 0,
+      uploaded_by INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (job_id) REFERENCES ai_jobs(id) ON DELETE CASCADE,
+      FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_generated_questions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL,
+      document_id INTEGER,
+      source TEXT NOT NULL CHECK (source IN ('generated', 'document')),
+      academic_year_id INTEGER NOT NULL,
+      unit_id INTEGER NOT NULL,
+      question_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'rejected')),
+      duplicate_of INTEGER,
+      created_by INTEGER NOT NULL,
+      published_question_id INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      reviewed_at TEXT,
+      FOREIGN KEY (job_id) REFERENCES ai_jobs(id) ON DELETE CASCADE,
+      FOREIGN KEY (document_id) REFERENCES ai_documents(id) ON DELETE SET NULL,
+      FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE CASCADE,
+      FOREIGN KEY (unit_id) REFERENCES physics_units(id) ON DELETE CASCADE,
+      FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (published_question_id) REFERENCES questions(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_usage_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL UNIQUE,
+      model TEXT NOT NULL,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      estimated_cost_usd REAL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (job_id) REFERENCES ai_jobs(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_recommendations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL,
+      student_user_id INTEGER NOT NULL,
+      unit_id INTEGER NOT NULL,
+      recommendation_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'disabled')),
+      baseline_accuracy REAL NOT NULL DEFAULT 0,
+      reviewed_by INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      reviewed_at TEXT,
+      FOREIGN KEY (job_id) REFERENCES ai_jobs(id) ON DELETE CASCADE,
+      FOREIGN KEY (student_user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (unit_id) REFERENCES physics_units(id) ON DELETE CASCADE,
+      FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_questions_lookup ON questions(academic_year_id, unit_id, category, difficulty, status);
+    CREATE INDEX IF NOT EXISTS idx_study_materials_year_status ON study_materials(academic_year_id, status);
+    CREATE INDEX IF NOT EXISTS idx_question_import_status ON question_import_drafts(status, academic_year_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON challenge_sessions(user_id, status, submitted_at);
     CREATE INDEX IF NOT EXISTS idx_points_user_date ON points_transactions(user_id, kolkata_date);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_ai_jobs_status_created ON ai_jobs(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ai_jobs_requester_created ON ai_jobs(requested_by, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ai_messages_conversation ON ai_messages(conversation_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ai_questions_review ON ai_generated_questions(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ai_recommendations_review ON ai_recommendations(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ai_recommendations_student ON ai_recommendations(student_user_id, unit_id);
   `);
+
+  const videoCols = db.prepare(`PRAGMA table_info(videos)`).all() as Array<{ name: string }>;
+  if (!videoCols.some((column) => column.name === 'status')) {
+    db.exec(`ALTER TABLE videos ADD COLUMN status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published'));`);
+  }
 
   // Safe migration for existing SQLite databases created before client_submission_id
   const sessionCols = db.prepare(`PRAGMA table_info(challenge_sessions)`).all() as Array<{ name: string }>;

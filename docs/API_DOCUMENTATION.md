@@ -22,6 +22,8 @@ All clients (Web, Installable PWA, Mobile, and Desktop) connect to the same cent
 | `POST` | `/api/v1/auth/change-password` | Bearer | Updates initial or current password (`{ newPassword }`). |
 | `POST` | `/api/v1/auth/reset-password` | Public | Resets student password using `userCode`, `registerNumber`, and `dob`. |
 | `GET` | `/api/v1/auth/me` | Bearer | Returns the authenticated user profile. |
+| `GET` | `/api/v1/auth/admin-status` | Public | Reports whether initial administrator setup is required. |
+| `POST` | `/api/v1/auth/claim-admin` | Public, one-time | Creates/claims the first administrator; empty databases require the `ADMIN_DEFAULT_PASSCODE` setup key. |
 | `GET` | `/api/v1/academics/overview` | Bearer | Academic years, 5 Physics units per year, and challenge timer/count settings. |
 | `GET` | `/api/v1/student/dashboard` | Bearer | Student profile, points, streaks (`Asia/Kolkata`), daily challenges, leaderboards, videos, announcements. |
 | `POST` | `/api/v1/challenges/start` | Bearer | Starts a server-tracked challenge session (`10 | 15 | 20 | 25 | 50` questions, `10s–50s` per question). |
@@ -34,6 +36,11 @@ All clients (Web, Installable PWA, Mobile, and Desktop) connect to the same cent
 | `GET` | `/api/v1/reports/export` | Bearer | Downloads filtered CSV reports. |
 | `GET` | `/api/v1/faculty/overview` | Faculty/Admin | Question bank, document import logs, student analytics. |
 | `GET` | `/api/v1/admin/overview` | Admin | Full academic, user, question approval, video, announcement, and audit control. |
+| `POST` | `/api/v1/admin/years` | Admin | Creates an academic year (`{ code, name, description? }`). |
+| `PUT` | `/api/v1/admin/years/:id` | Admin | Updates an academic year name and description. |
+| `POST` | `/api/v1/admin/units` | Admin | Creates a unit numbered 1–5 for an academic year (`{ academicYearId, unitNumber, name, description?, syllabus? }`). |
+| `PUT` | `/api/v1/admin/units/:id` | Admin | Updates a physics unit configuration. |
+| `POST` | `/api/v1/admin/videos/:id/status` | Admin | Publishes or hides a video (`{ status: "published" | "draft" }`). |
 
 ## 3. Offline Pack & Idempotent Sync Contract
 
@@ -74,4 +81,5 @@ Response:
 ```
 Server enforcement:
 - Answers are always re-graded against published `questions` rows on the server (never trusting client-calculated points).
+- Student dashboards only include published study materials, questions, and videos; newly added videos stay in draft until an administrator publishes them.
 - Unique constraint on `(user_id, client_submission_id)` guarantees retries never award duplicate points.

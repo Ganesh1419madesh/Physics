@@ -1,11 +1,18 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.ts';
-import { SEED_QUESTIONS, SEED_UNITS, SEED_YEARS } from './seedData.ts';
+import {
+  SEED_QUESTIONS,
+  SEED_UNITS,
+  SEED_YEARS,
+  SOUND_DOCX_QUESTIONS,
+  SOUND_DOCX_TOPICS,
+} from './seedData.ts';
 import { getKolkataDateKey } from '../../frontend/src/shared/physicsRules.ts';
 
 export function seedDatabaseIfEmpty(db: DatabaseSync): void {
   const yearCountRow = db.prepare('SELECT COUNT(*) AS cnt FROM academic_years').get() as { cnt: number };
   if (yearCountRow.cnt > 0) {
+    applyStudyContentMigrations(db);
     // Ensure required student account and today's daily challenges exist even on existing DBs
     ensureRequestedStudentAccount(db);
     ensureTodayDailyChallenges(db);
@@ -173,6 +180,21 @@ export function seedDatabaseIfEmpty(db: DatabaseSync): void {
         name: 'Student BU240507',
         email: 'bu240507@college.edu',
         regNo: 'BU240507',
+        yearId: ug1Id,
+        dob: '14/10/2006',
+        initialPass: '14/10/2006',
+        mustChange: 1,
+        points: 0,
+        streak: 0,
+        challenges: 0,
+        correct: 0,
+        answered: 0,
+      },
+      {
+        code: 'BUZ48587',
+        name: 'Student BUZ48587',
+        email: 'buz48587@college.edu',
+        regNo: 'BUZ48587',
         yearId: ug1Id,
         dob: '14/10/2006',
         initialPass: '14/10/2006',
@@ -358,8 +380,8 @@ export function seedDatabaseIfEmpty(db: DatabaseSync): void {
       [ug3Id, unitIdMap.get('UG3-2')!, 'Bragg Diffraction & Reciprocal Lattice', 'X-ray crystallography and Miller planes in cubic crystals.', '16:45', 'https://www.youtube.com/embed/QHMzFUo0NL8', 'Solid State'],
     ];
     const insertVid = db.prepare(
-      `INSERT INTO videos (academic_year_id, unit_id, title, description, duration_label, video_url, topic_tag, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO videos (academic_year_id, unit_id, title, description, duration_label, video_url, topic_tag, created_by, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'published')`
     );
     for (const v of videos) {
       insertVid.run(v[0], v[1], v[2], v[3], v[4], v[5], v[6], facId);
@@ -408,7 +430,152 @@ export function seedDatabaseIfEmpty(db: DatabaseSync): void {
     throw err;
   }
 
+  applyStudyContentMigrations(db);
   ensureTodayDailyChallenges(db);
+}
+
+export function applyStudyContentMigrations(db: DatabaseSync): void {
+  applySoundNotesMigration(db);
+  applySoundDocumentImportMigration(db);
+}
+
+function applySoundNotesMigration(db: DatabaseSync): void {
+  const migrationId = 'replace-learning-notes-with-sound-docx-v1';
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS content_migrations (
+      migration_id TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+  const migrationAlreadyApplied = Boolean(
+    db.prepare('SELECT 1 FROM content_migrations WHERE migration_id = ?').get(migrationId)
+  );
+
+  const ug1Unit = db
+    .prepare(
+      `SELECT pu.id, pu.learning_materials_json
+       FROM physics_units pu
+       JOIN academic_years ay ON ay.id = pu.academic_year_id
+       WHERE ay.code = 'UG1' AND pu.unit_number = 2`
+    )
+    .get() as { id: number; learning_materials_json: string } | undefined;
+  if (!ug1Unit) return;
+
+  const knownDefaultTitle = 'Sound and Rainbow Review Questions';
+  const materials: unknown = JSON.parse(ug1Unit.learning_materials_json || '[]');
+  if (!Array.isArray(materials)) {
+    throw new Error(`Learning materials for UG1 Unit 2 (${ug1Unit.id}) are not a JSON array.`);
+  }
+  const retainedMaterials = materials.filter(
+    (material) =>
+      !(
+        typeof material === 'object' &&
+        material !== null &&
+        'title' in material &&
+        material.title === knownDefaultTitle &&
+        'type' in material &&
+        material.type === 'notes'
+      )
+  );
+  if (migrationAlreadyApplied && retainedMaterials.length === materials.length) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (retainedMaterials.length !== materials.length) {
+      db.prepare('UPDATE physics_units SET learning_materials_json = ? WHERE id = ?').run(
+        JSON.stringify(retainedMaterials),
+        ug1Unit.id
+      );
+    }
+    if (!migrationAlreadyApplied) {
+      db.prepare('INSERT INTO content_migrations (migration_id) VALUES (?)').run(migrationId);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function applySoundDocumentImportMigration(db: DatabaseSync): void {
+  const migrationId = 'import-sound-docx-materials-and-question-drafts-v2';
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS content_migrations (
+      migration_id TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+  if (db.prepare('SELECT 1 FROM content_migrations WHERE migration_id = ?').get(migrationId)) return;
+
+  const year = db.prepare(`SELECT id FROM academic_years WHERE code = 'UG1'`).get() as
+    | { id: number }
+    | undefined;
+  if (!year) return;
+  const admin = db.prepare(`SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`).get() as
+    | { id: number }
+    | undefined;
+  const faculty = db.prepare(`SELECT id FROM users WHERE user_code = 'FAC001'`).get() as
+    | { id: number }
+    | undefined;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const insertMaterial = db.prepare(
+      `INSERT INTO study_materials (
+        academic_year_id, unit_id, semester, topic, title, summary, content,
+        source_filename, file_type, status, uploaded_by, reviewed_by, reviewed_at
+      ) VALUES (?, NULL, NULL, ?, ?, ?, ?, 'Sound.docx', 'docx', 'published', ?, ?, datetime('now'))`
+    );
+    for (const topic of SOUND_DOCX_TOPICS) {
+      insertMaterial.run(
+        year.id,
+        topic.topic,
+        topic.title,
+        topic.summary,
+        topic.content,
+        admin?.id ?? null,
+        admin?.id ?? null
+      );
+    }
+
+    const insertQuestionDraft = db.prepare(
+      `INSERT INTO question_import_drafts (
+        academic_year_id, unit_id, semester, topic, category, difficulty, prompt,
+        options_json, correct_answer, explanation, source_filename, status, uploaded_by
+      ) VALUES (?, NULL, NULL, ?, ?, NULL, ?, ?, NULL, NULL, 'Sound.docx', 'draft', ?)`
+    );
+    for (const question of SOUND_DOCX_QUESTIONS) {
+      insertQuestionDraft.run(
+        year.id,
+        question.topic,
+        question.category,
+        question.prompt,
+        JSON.stringify(question.options),
+        admin?.id ?? null
+      );
+    }
+
+    if (faculty) {
+      const units = db
+        .prepare('SELECT id, unit_number FROM physics_units WHERE academic_year_id = ?')
+        .all(year.id) as Array<{ id: number; unit_number: number }>;
+      const unitIds = new Map(units.map((unit) => [unit.unit_number, unit.id]));
+      const demoteSeedQuestion = db.prepare(
+        `UPDATE questions SET status = 'draft'
+         WHERE academic_year_id = ? AND unit_id = ? AND created_by = ?
+           AND prompt = ? AND status = 'published'`
+      );
+      for (const question of SEED_QUESTIONS.filter((item) => item.yearCode === 'UG1')) {
+        const unitId = unitIds.get(question.unitNumber);
+        if (unitId) demoteSeedQuestion.run(year.id, unitId, faculty.id, question.prompt);
+      }
+    }
+
+    db.prepare('INSERT INTO content_migrations (migration_id) VALUES (?)').run(migrationId);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export function ensureTodayDailyChallenges(db: DatabaseSync): void {
@@ -461,31 +628,33 @@ export function ensureTodayDailyChallenges(db: DatabaseSync): void {
 }
 
 function ensureRequestedStudentAccount(db: DatabaseSync): void {
-  const existing = db
-    .prepare(`SELECT id FROM users WHERE UPPER(user_code) = 'BU240507'`)
-    .get() as { id: number } | undefined;
-  if (existing) return;
-
   const ug1 = db
     .prepare(`SELECT id FROM academic_years WHERE code = 'UG1' ORDER BY sort_order LIMIT 1`)
     .get() as { id: number } | undefined;
   if (!ug1) return;
 
-  const dobHash = hashPassword('14/10/2006');
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const res = db
-      .prepare(
-        `INSERT INTO users (user_code, name, email, role, password_hash, must_change_password, is_active)
-         VALUES ('BU240507', 'Student BU240507', 'bu240507@college.edu', 'student', ?, 1, 1)`
-      )
-      .run(dobHash);
-    db.prepare(
-      `INSERT INTO student_profiles (user_id, register_number, academic_year_id, dob_hash)
-       VALUES (?, 'BU240507', ?, ?)`
-    ).run(Number(res.lastInsertRowid), ug1.id, dobHash);
-    db.exec('COMMIT');
-  } catch {
-    db.exec('ROLLBACK');
+  for (const code of ['BU240507', 'BUZ48587']) {
+    const existing = db
+      .prepare(`SELECT id FROM users WHERE UPPER(user_code) = ?`)
+      .get(code) as { id: number } | undefined;
+    if (existing) continue;
+
+    const dobHash = hashPassword('14/10/2006');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const res = db
+        .prepare(
+          `INSERT INTO users (user_code, name, email, role, password_hash, must_change_password, is_active)
+           VALUES (?, ?, ?, 'student', ?, 1, 1)`
+        )
+        .run(code, `Student ${code}`, `${code.toLowerCase()}@college.edu`, dobHash);
+      db.prepare(
+        `INSERT INTO student_profiles (user_id, register_number, academic_year_id, dob_hash)
+         VALUES (?, ?, ?, ?)`
+      ).run(Number(res.lastInsertRowid), code, ug1.id, dobHash);
+      db.exec('COMMIT');
+    } catch {
+      db.exec('ROLLBACK');
+    }
   }
 }

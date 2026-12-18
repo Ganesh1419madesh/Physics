@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   BarChart3,
+  Bot,
   BookOpen,
   Calendar,
   CheckCircle2,
@@ -25,8 +26,10 @@ import {
 } from 'lucide-react';
 import { apiRequest, downloadAuthenticatedFile } from '../api/client';
 import { DocumentUploadPanel } from './DocumentUploadPanel';
+import { AiCenter } from './AiCenter';
 import { LeaderboardView } from './LeaderboardView';
 import { QuestionBankPanel } from './QuestionBankPanel';
+import { StudyMaterialsPanel } from './StudyMaterialsPanel';
 import { ReportsPortal } from './ReportsPortal';
 import type { AcademicYear, AuthUser, LeaderboardEntry, PhysicsUnit } from '../shared/types';
 
@@ -35,7 +38,9 @@ type AdminModuleId =
   | 'students'
   | 'years'
   | 'units'
+  | 'study_materials'
   | 'question_bank'
+  | 'ai_center'
   | 'document_upload'
   | 'quiz_mgmt'
   | 'equation_mgmt'
@@ -57,7 +62,9 @@ const SIDEBAR_MODULES: Array<{ id: AdminModuleId; label: string; icon: typeof La
   { id: 'students', label: 'Student Management', icon: Users },
   { id: 'years', label: 'Academic Years', icon: GraduationCap },
   { id: 'units', label: 'Unit Management', icon: Layers },
+  { id: 'study_materials', label: 'Study Materials', icon: BookOpen },
   { id: 'question_bank', label: 'Question Bank', icon: BookOpen },
+  { id: 'ai_center', label: 'AI Center', icon: Bot },
   { id: 'document_upload', label: 'Document Upload', icon: FileUp },
   { id: 'quiz_mgmt', label: 'Quiz Management', icon: HelpCircle },
   { id: 'equation_mgmt', label: 'Equation Management', icon: FunctionSquare },
@@ -122,10 +129,25 @@ export function AdminPortal({
   const [newStuForceChange, setNewStuForceChange] = useState(true);
 
   // Unit & Year editors
+  const [creatingYearCode, setCreatingYearCode] = useState('');
+  const [creatingYearName, setCreatingYearName] = useState('');
+  const [creatingYearDescription, setCreatingYearDescription] = useState('');
+  const [editingYear, setEditingYear] = useState<AcademicYear | null>(null);
+  const [editingYearName, setEditingYearName] = useState('');
+  const [editingYearDescription, setEditingYearDescription] = useState('');
+  const [newUnitYearId, setNewUnitYearId] = useState<number>(years[0]?.id ?? 0);
+  const [newUnitNumber, setNewUnitNumber] = useState(1);
+  const [newUnitName, setNewUnitName] = useState('');
+  const [newUnitDescription, setNewUnitDescription] = useState('');
+  const [newUnitSyllabus, setNewUnitSyllabus] = useState('');
   const [editingUnit, setEditingUnit] = useState<PhysicsUnit | null>(null);
   const [unitNameInput, setUnitNameInput] = useState('');
   const [unitDescInput, setUnitDescInput] = useState('');
   const [unitSylInput, setUnitSylInput] = useState('');
+  const availableUnitNumbers = [1, 2, 3, 4, 5].filter(
+    (number) =>
+      !units.some((unit) => unit.academicYearId === newUnitYearId && unit.unitNumber === number)
+  );
 
   // Videos
   const [videos, setVideos] = useState<Array<Record<string, unknown>>>([]);
@@ -248,17 +270,87 @@ export function AdminPortal({
   const handleSaveUnit = async (e: FormEvent) => {
     e.preventDefault();
     if (!editingUnit) return;
-    await apiRequest(`/api/admin/units/${editingUnit.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        name: unitNameInput,
-        description: unitDescInput,
-        syllabus: unitSylInput,
-      }),
-    });
-    setEditingUnit(null);
-    setStatusNotice(`Updated Unit ${editingUnit.unitNumber}: ${unitNameInput}`);
-    onRefreshAcademics();
+    try {
+      await apiRequest(`/api/admin/units/${editingUnit.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: unitNameInput,
+          description: unitDescInput,
+          syllabus: unitSylInput,
+        }),
+      });
+      setEditingUnit(null);
+      setStatusNotice(`Updated Unit ${editingUnit.unitNumber}: ${unitNameInput}`);
+      await onRefreshAcademics();
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : 'Unable to update physics unit.');
+    }
+  };
+
+  const handleCreateYear = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/admin/years', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: creatingYearCode,
+          name: creatingYearName,
+          description: creatingYearDescription,
+        }),
+      });
+      setCreatingYearCode('');
+      setCreatingYearName('');
+      setCreatingYearDescription('');
+      setStatusNotice(`Academic year ${creatingYearName} created.`);
+      await onRefreshAcademics();
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : 'Unable to create academic year.');
+    }
+  };
+
+  const handleSaveYear = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingYear) return;
+    try {
+      await apiRequest(`/api/admin/years/${editingYear.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name: editingYearName, description: editingYearDescription }),
+      });
+      setStatusNotice(`Updated academic year ${editingYear.code}.`);
+      setEditingYear(null);
+      await onRefreshAcademics();
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : 'Unable to update academic year.');
+    }
+  };
+
+  const handleCreateUnit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (availableUnitNumbers.length === 0) {
+      setStatusNotice('This academic year already has all five physics units.');
+      return;
+    }
+    try {
+      await apiRequest('/api/admin/units', {
+        method: 'POST',
+        body: JSON.stringify({
+          academicYearId: newUnitYearId,
+          unitNumber: newUnitNumber,
+          name: newUnitName,
+          description: newUnitDescription,
+          syllabus: newUnitSyllabus,
+        }),
+      });
+      setStatusNotice(`Created Unit ${newUnitNumber}: ${newUnitName}`);
+      const nextUnitNumber = availableUnitNumbers.find((number) => number !== newUnitNumber);
+      if (nextUnitNumber) setNewUnitNumber(nextUnitNumber);
+      setNewUnitName('');
+      setNewUnitDescription('');
+      setNewUnitSyllabus('');
+      await onRefreshAcademics();
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : 'Unable to create physics unit.');
+    }
   };
 
   return (
@@ -557,6 +649,67 @@ export function AdminPortal({
         {activeMod === 'years' && (
           <div className="space-y-4">
             <h1 className="font-display text-2xl font-bold">Academic Year Management</h1>
+            <form
+              onSubmit={handleCreateYear}
+              className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1528] sm:grid-cols-3"
+            >
+              <input
+                required
+                maxLength={12}
+                value={creatingYearCode}
+                onChange={(event) => setCreatingYearCode(event.target.value.toUpperCase())}
+                placeholder="Year code (e.g. UG2)"
+                aria-label="New academic year code"
+                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+              <input
+                required
+                maxLength={120}
+                value={creatingYearName}
+                onChange={(event) => setCreatingYearName(event.target.value)}
+                placeholder="Academic year name"
+                aria-label="New academic year name"
+                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+              <input
+                maxLength={500}
+                value={creatingYearDescription}
+                onChange={(event) => setCreatingYearDescription(event.target.value)}
+                placeholder="Description (optional)"
+                aria-label="New academic year description"
+                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+              <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white sm:col-span-3">
+                Add Academic Year
+              </button>
+            </form>
+            {editingYear && (
+              <form
+                onSubmit={handleSaveYear}
+                className="grid grid-cols-1 gap-3 rounded-2xl border border-cyan-500/40 bg-white p-5 dark:bg-[#0D1528] sm:grid-cols-2"
+              >
+                <h2 className="font-semibold sm:col-span-2">Edit {editingYear.code}</h2>
+                <input
+                  required
+                  maxLength={120}
+                  value={editingYearName}
+                  onChange={(event) => setEditingYearName(event.target.value)}
+                  aria-label="Academic year name"
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+                <input
+                  maxLength={500}
+                  value={editingYearDescription}
+                  onChange={(event) => setEditingYearDescription(event.target.value)}
+                  aria-label="Academic year description"
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+                <div className="flex gap-2 sm:col-span-2">
+                  <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white">Save Academic Year</button>
+                  <button type="button" onClick={() => setEditingYear(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-xs dark:border-slate-700">Cancel</button>
+                </div>
+              </form>
+            )}
             {years.map((y) => (
               <div
                 key={y.id}
@@ -567,8 +720,21 @@ export function AdminPortal({
                   <div className="font-display text-lg font-bold">{y.name}</div>
                   <div className="text-xs text-slate-500">{y.description}</div>
                 </div>
-                <div className="text-xs font-mono text-slate-400">
-                  {units.filter((u) => u.academicYearId === y.id).length} Physics Units
+                <div className="flex items-center gap-3">
+                  <div className="text-xs font-mono text-slate-400">
+                    {units.filter((u) => u.academicYearId === y.id).length} Physics Units
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingYear(y);
+                      setEditingYearName(y.name);
+                      setEditingYearDescription(y.description);
+                    }}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700"
+                  >
+                    Edit
+                  </button>
                 </div>
               </div>
             ))}
@@ -579,6 +745,76 @@ export function AdminPortal({
         {activeMod === 'units' && (
           <div className="space-y-5">
             <h1 className="font-display text-2xl font-bold">Configurable Physics Units (5 per Year)</h1>
+
+            <form
+              onSubmit={handleCreateUnit}
+              className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1528] sm:grid-cols-2"
+            >
+              <label className="space-y-1 text-xs">
+                <span>Academic year</span>
+                <select
+                  required
+                  value={newUnitYearId}
+                  onChange={(event) => {
+                    setNewUnitYearId(Number(event.target.value));
+                    const selectedYearId = Number(event.target.value);
+                    const nextAvailable = [1, 2, 3, 4, 5].find(
+                      (number) => !units.some((unit) => unit.academicYearId === selectedYearId && unit.unitNumber === number)
+                    );
+                    if (nextAvailable) setNewUnitNumber(nextAvailable);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+                >
+                  {years.map((year) => <option key={year.id} value={year.id}>{year.name}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1 text-xs">
+                <span>Unit number</span>
+                <select
+                  required
+                  value={newUnitNumber}
+                  onChange={(event) => setNewUnitNumber(Number(event.target.value))}
+                  disabled={availableUnitNumbers.length === 0}
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+                >
+                  {availableUnitNumbers.map((number) => <option key={number} value={number}>Unit {number}</option>)}
+                </select>
+                {availableUnitNumbers.length === 0 && <span className="text-amber-600">All five units are configured.</span>}
+              </label>
+              <input
+                required
+                maxLength={120}
+                value={newUnitName}
+                onChange={(event) => setNewUnitName(event.target.value)}
+                placeholder="Unit name"
+                aria-label="New unit name"
+                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+              <input
+                maxLength={500}
+                value={newUnitDescription}
+                onChange={(event) => setNewUnitDescription(event.target.value)}
+                placeholder="Description (optional)"
+                aria-label="New unit description"
+                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+              <textarea
+                rows={3}
+                maxLength={4000}
+                value={newUnitSyllabus}
+                onChange={(event) => setNewUnitSyllabus(event.target.value)}
+                placeholder="Syllabus (optional)"
+                aria-label="New unit syllabus"
+                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 sm:col-span-2"
+              />
+              <button
+                type="submit"
+                disabled={years.length === 0 || availableUnitNumbers.length === 0}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-2"
+              >
+                Add Physics Unit
+              </button>
+            </form>
 
             {editingUnit && (
               <form
@@ -662,6 +898,8 @@ export function AdminPortal({
         {activeMod === 'question_bank' && (
           <QuestionBankPanel user={user} years={years} units={units} title="Master Question Bank" />
         )}
+        {activeMod === 'study_materials' && <StudyMaterialsPanel years={years} units={units} />}
+        {activeMod === 'ai_center' && <AiCenter years={years} units={units} />}
         {activeMod === 'document_upload' && (
           <DocumentUploadPanel user={user} years={years} units={units} onCommitted={onRefreshAcademics} />
         )}
@@ -760,17 +998,45 @@ export function AdminPortal({
                     <div className="text-slate-500">
                       {String(v.year_name)} · {String(v.unit_name)}
                     </div>
+                    <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${v.status === 'published' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
+                      {String(v.status ?? 'draft')}
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await apiRequest(`/api/admin/videos/${v.id}`, { method: 'DELETE' });
-                      loadModuleData('videos');
-                    }}
-                    className="text-red-500 hover:underline"
-                  >
-                    Remove
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextStatus = v.status === 'published' ? 'draft' : 'published';
+                        try {
+                          await apiRequest(`/api/admin/videos/${v.id}/status`, {
+                            method: 'POST',
+                            body: JSON.stringify({ status: nextStatus }),
+                          });
+                          loadModuleData('videos');
+                        } catch (error) {
+                          window.alert(error instanceof Error ? error.message : 'Unable to update video status.');
+                        }
+                      }}
+                      className="font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      {v.status === 'published' ? 'Unpublish' : 'Publish'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!window.confirm(`Permanently remove "${String(v.title)}"?`)) return;
+                        try {
+                          await apiRequest(`/api/admin/videos/${v.id}`, { method: 'DELETE' });
+                          loadModuleData('videos');
+                        } catch (error) {
+                          window.alert(error instanceof Error ? error.message : 'Unable to remove video.');
+                        }
+                      }}
+                      className="text-red-500 hover:underline"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1043,6 +1309,35 @@ export function AdminPortal({
                 Save System Challenge Defaults
               </button>
             </form>
+
+            <div className="rounded-2xl border border-red-300/60 dark:border-red-900/70 bg-red-50/60 dark:bg-red-950/20 p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-display text-base font-bold">Challenge Security Violations</h2>
+                <span className="rounded-full bg-red-600 px-2.5 py-1 text-xs font-bold text-white">
+                  {auditLogs.filter((log) => String(log.action).startsWith('CHALLENGE_')).length}
+                </span>
+              </div>
+              <div className="max-h-72 overflow-y-auto divide-y divide-red-100 dark:divide-red-900/50 text-xs">
+                {auditLogs
+                  .filter((log) => String(log.action).startsWith('CHALLENGE_'))
+                  .map((log) => (
+                    <div key={Number(log.id)} className="py-2 flex justify-between gap-3">
+                      <div>
+                        <span className="font-mono font-semibold text-red-600 dark:text-red-400">
+                          {String(log.action)}
+                        </span>{' '}
+                        · {String(log.details)}
+                      </div>
+                      <div className="font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                        {String(log.user_code || 'SYSTEM')} · {String(log.created_at)}
+                      </div>
+                    </div>
+                  ))}
+                {auditLogs.filter((log) => String(log.action).startsWith('CHALLENGE_')).length === 0 && (
+                  <p className="py-3 text-slate-500">No challenge security violations recorded.</p>
+                )}
+              </div>
+            </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-5 space-y-3">
               <h2 className="font-display text-base font-bold">Recent Security Audit Logs</h2>

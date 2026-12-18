@@ -15,11 +15,13 @@ import {
   Play,
   RefreshCw,
   Sun,
+  Sparkles,
   Trophy,
   Video,
   Megaphone,
 } from 'lucide-react';
 import { MathText } from './MathText';
+import { GameFeedbackSettings } from './GameEffects';
 import type { AppSection } from './TopNav';
 import type { OfflineLearningPack } from '../shared/offlineSync';
 import type {
@@ -116,6 +118,8 @@ export function StudentDashboard({
   const studentUnits = units.filter((u) => u.academicYearId === data.profile.academicYearId);
   const activeUnit =
     studentUnits.find((u) => u.id === selectedUnitId) ?? studentUnits[0] ?? units[0];
+  const studyMaterials =
+    data.studyMaterials?.length ? data.studyMaterials : offlinePack?.studyMaterials ?? [];
   const leaderboardRows = lbTab === 'weekly' ? data.weeklyLeaderboard : data.monthlyLeaderboard;
 
   return (
@@ -161,6 +165,8 @@ export function StudentDashboard({
           </button>
         </div>
       </div>
+
+      <GameFeedbackSettings />
 
       {/* Primary KPI Strip */}
       <section aria-label="Performance Metrics" className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
@@ -359,6 +365,33 @@ export function StudentDashboard({
             </div>
           </div>
 
+          <section className="space-y-3 rounded-xl border border-cyan-500/20 bg-cyan-500/[0.03] p-4">
+            <div className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4 text-cyan-500" />
+              <h3 className="font-display text-base font-bold">Approved Topic Materials</h3>
+            </div>
+            {studyMaterials.filter((material) => material.academicYearId === data.profile.academicYearId).length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-slate-700">
+                No approved topic materials are available for this academic year yet.
+              </p>
+            ) : (
+              studyMaterials
+                .filter((material) => material.academicYearId === data.profile.academicYearId)
+                .map((material) => (
+                  <article key={material.id} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#060B18]">
+                    <div className="font-semibold text-sm">{material.topic}: {material.title}</div>
+                    <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      {material.unitName ? `${material.unitName} · ` : ''}
+                      {material.semester ? `${material.semester} · ` : ''}
+                      {material.sourceFilename}
+                    </div>
+                    {material.summary && <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">{material.summary}</p>}
+                    <pre className="mt-3 whitespace-pre-wrap break-words text-xs leading-relaxed">{material.content}</pre>
+                  </article>
+                ))
+            )}
+          </section>
+
           <div className="flex flex-wrap gap-1.5">
             {studentUnits.map((u) => {
               const active = activeUnit?.id === u.id;
@@ -406,13 +439,33 @@ export function StudentDashboard({
                         {mat.type === 'formula_sheet' ? (
                           <MathText latex={mat.content} />
                         ) : (
-                          <MathText text={mat.content} />
+                          <MathText text={mat.content} className={mat.type === 'notes' ? 'whitespace-pre-line' : ''} />
                         )}
                       </div>
                     </div>
                   ))}
                 </div>
               )}
+              {data.aiRecommendations
+                ?.filter((recommendation) => recommendation.unitId === activeUnit.id)
+                .map((recommendation) => (
+                  <article
+                    key={recommendation.id}
+                    className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-4"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-semibold text-cyan-700 dark:text-cyan-300">
+                      <Sparkles className="h-4 w-4" />
+                      Instructor-approved AI revision plan
+                    </div>
+                    <h4 className="mt-2 text-sm font-bold">{recommendation.focus}</h4>
+                    <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">{recommendation.reason}</p>
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
+                      {recommendation.activities.map((activity) => (
+                        <li key={activity}>{activity}</li>
+                      ))}
+                    </ul>
+                  </article>
+                ))}
             </div>
           )}
         </div>

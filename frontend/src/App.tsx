@@ -5,6 +5,7 @@ import { ChallengeArena } from './components/ChallengeArena';
 import { ChallengeConfigurator } from './components/ChallengeConfigurator';
 import { ChallengeResults } from './components/ChallengeResults';
 import { FacultyPortal } from './components/FacultyPortal';
+import { GameFeedbackOverlay } from './components/GameEffects';
 import { LeaderboardView } from './components/LeaderboardView';
 import { LoginView } from './components/LoginView';
 import { OfflineIndicator } from './components/PWAInstallButton';
@@ -455,6 +456,7 @@ export default function App() {
         ) : null}
       </main>
       <OfflineIndicator pendingCount={offlineOutbox.length} />
+      <GameFeedbackOverlay />
     </div>
   );
 }

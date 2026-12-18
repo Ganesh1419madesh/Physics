@@ -66,12 +66,6 @@ export const SEED_UNITS: SeedUnit[] = [
     syllabus: 'Newton laws, work-energy theorem, moment of inertia, angular momentum, central force, Kepler laws, escape velocity.',
     materials: [
       {
-        title: 'Rotational Dynamics & Moment of Inertia',
-        type: 'notes',
-        summary: 'Parallel & perpendicular axes theorems with standard rigid body derivations.',
-        content: 'For a rigid body rotating about a fixed axis, torque equals the rate of change of angular momentum: \\tau = I\\alpha. Parallel axis theorem: I = I_{cm} + Md^2.',
-      },
-      {
         title: 'Mechanics Formula Digest',
         type: 'formula_sheet',
         summary: 'Core kinematic, rotational, and gravitational equations.',
@@ -100,14 +94,7 @@ export const SEED_UNITS: SeedUnit[] = [
     name: 'Thermal Physics & Thermodynamics',
     description: 'Kinetic theory of gases, laws of thermodynamics, entropy, and heat engines.',
     syllabus: 'Maxwell-Boltzmann speed distribution, Carnot cycle, Clausius-Clapeyron relation, entropy changes, Joule-Thomson effect.',
-    materials: [
-      {
-        title: 'Thermodynamic Cycles & Efficiency',
-        type: 'notes',
-        summary: 'Carnot theorem, reversible vs irreversible entropy change, and PV indicator diagrams.',
-        content: '\\eta = 1 - \\frac{T_C}{T_H}, \\quad dS = \\frac{\\delta Q_{rev}}{T}, \\quad \\Delta U = Q - W',
-      },
-    ],
+    materials: [],
   },
   {
     yearCode: 'UG1',
@@ -130,14 +117,7 @@ export const SEED_UNITS: SeedUnit[] = [
     name: 'Electricity & Magnetism',
     description: 'Electrostatics, DC/AC circuits, electromagnetic induction, and magnetic materials.',
     syllabus: 'Gauss law, capacitance, Kirchhoff laws, LCR resonance, Faraday-Lenz law, Biot-Savart & Ampere circuital laws.',
-    materials: [
-      {
-        title: 'LCR Series Resonance Summary',
-        type: 'notes',
-        summary: 'Impedance, phase angle, quality factor, and bandwidth in AC circuits.',
-        content: 'Z = \\sqrt{R^2 + (X_L - X_C)^2}, \\quad f_r = \\frac{1}{2\\pi\\sqrt{LC}}',
-      },
-    ],
+    materials: [],
   },
 
   // UG2
@@ -177,14 +157,7 @@ export const SEED_UNITS: SeedUnit[] = [
     name: 'Quantum Mechanics I',
     description: 'Wave-particle duality, Schrodinger wave equation, operators, and 1D potential wells.',
     syllabus: 'de Broglie waves, Heisenberg uncertainty, time-independent Schrodinger equation, particle in a box, harmonic oscillator.',
-    materials: [
-      {
-        title: '1D Infinite Potential Well',
-        type: 'notes',
-        summary: 'Quantized energy eigenvalues and normalized eigenfunctions.',
-        content: 'E_n = \\frac{n^2 h^2}{8mL^2}, \\quad \\psi_n(x) = \\sqrt{\\frac{2}{L}}\\sin\\left(\\frac{n\\pi x}{L}\\right)',
-      },
-    ],
+    materials: [],
   },
   {
     yearCode: 'UG2',
@@ -207,14 +180,7 @@ export const SEED_UNITS: SeedUnit[] = [
     name: 'Analog & Digital Electronics',
     description: 'Semiconductor diodes, BJT amplifiers, op-amps, Boolean algebra, and sequential logic.',
     syllabus: 'Zener regulation, CE amplifier, inverting/non-inverting op-amp, De Morgan theorems, K-maps, flip-flops.',
-    materials: [
-      {
-        title: 'Operational Amplifier Gain Configurations',
-        type: 'notes',
-        summary: 'Virtual ground principle and feedback gain equations.',
-        content: 'A_{v(\\text{inv})} = -\\frac{R_f}{R_{in}}, \\quad A_{v(\\text{non-inv})} = 1 + \\frac{R_f}{R_1}',
-      },
-    ],
+    materials: [],
   },
 
   // UG3
@@ -239,14 +205,7 @@ export const SEED_UNITS: SeedUnit[] = [
     name: 'Solid State Physics & Crystallography',
     description: 'Crystal lattices, X-ray diffraction, band theory of solids, and superconductivity.',
     syllabus: 'Bravais lattices, Miller indices, Bragg law, Kronig-Penney model, Hall effect, Meissner effect, BCS theory.',
-    materials: [
-      {
-        title: 'Bragg Diffraction & Reciprocal Lattice',
-        type: 'notes',
-        summary: 'Interplanar spacing for cubic crystals and diffraction condition.',
-        content: '2d\\sin\\theta = n\\lambda, \\quad d_{hkl} = \\frac{a}{\\sqrt{h^2+k^2+l^2}}',
-      },
-    ],
+    materials: [],
   },
   {
     yearCode: 'UG3',
@@ -269,14 +228,7 @@ export const SEED_UNITS: SeedUnit[] = [
     name: 'Laser Physics & Fiber Optics',
     description: 'Einstein coefficients, population inversion, laser cavities, and optical fiber waveguiding.',
     syllabus: 'Stimulated emission, Ruby & He-Ne lasers, Q-switching, numerical aperture, step/graded-index fibers, attenuation.',
-    materials: [
-      {
-        title: 'Optical Fiber Acceptance & Numerical Aperture',
-        type: 'notes',
-        summary: 'Total internal reflection conditions inside core-cladding fibers.',
-        content: 'NA = \\sqrt{n_1^2 - n_2^2} = \\sin\\theta_a',
-      },
-    ],
+    materials: [],
   },
   {
     yearCode: 'UG3',
@@ -284,16 +236,78 @@ export const SEED_UNITS: SeedUnit[] = [
     name: 'Computational Physics & Nanoscience',
     description: 'Numerical integration, ODE solvers, quantum confinement, and nanomaterial synthesis.',
     syllabus: 'Runge-Kutta 4th order, Simpson rule, Monte Carlo sampling, quantum dots, carbon nanotubes, SEM/TEM/AFM.',
-    materials: [
-      {
-        title: 'Quantum Confinement & Numerical Methods',
-        type: 'notes',
-        summary: 'Density of states across 3D, 2D, 1D, and 0D nanostructures.',
-        content: '\\Delta E \\propto \\frac{\\hbar^2 \\pi^2}{2 m^* L^2}',
-      },
-    ],
+    materials: [],
   },
 ];
+
+export interface SoundDocumentQuestion {
+  topic: string;
+  category: Extract<ChallengeCategory, 'physics_quiz' | 'true_false'>;
+  prompt: string;
+  options: string[];
+}
+
+export const SOUND_DOCX_QUESTIONS: SoundDocumentQuestion[] = [
+  {
+    topic: 'Rainbow and Dispersion of Light',
+    category: 'physics_quiz',
+    prompt: 'The properties of rainbow was investigated by a physicist known as',
+    options: [
+      'Sind ibn Ali',
+      'Muhammad ibn Musa al-Khwazirzmi',
+      'Muhammad ibn Musa',
+      'Ibn-al Haytham',
+    ],
+  },
+  {
+    topic: 'Rainbow and Dispersion of Light',
+    category: 'true_false',
+    prompt: 'A rainbow is formed when the air is completely dry.',
+    options: ['True', 'False'],
+  },
+  {
+    topic: 'Rainbow and Dispersion of Light',
+    category: 'true_false',
+    prompt: 'Rainbow is a natural phenomenon showing dispersion of light.',
+    options: ['True', 'False'],
+  },
+  {
+    topic: 'Sound',
+    category: 'physics_quiz',
+    prompt: 'Reverberation of sound is used in',
+    options: ['Stethoscope', 'Trumpets', 'Megaphone', 'All'],
+  },
+  {
+    topic: 'Sound',
+    category: 'physics_quiz',
+    prompt: 'The hearing range of human ear is',
+    options: [
+      '20 Hz to 20,000 Hz',
+      'Less than20 Hz',
+      'More than 20,000 Hz',
+      '20 Hz to 25,000 Hz',
+    ],
+  },
+  {
+    topic: 'Sound',
+    category: 'physics_quiz',
+    prompt: 'Sound propagates maximum in',
+    options: ['Gas', 'Liquid', 'Solid', 'All'],
+  },
+];
+
+export const SOUND_DOCX_TOPICS = [...new Set(SOUND_DOCX_QUESTIONS.map((question) => question.topic))]
+  .map((topic) => {
+    const questions = SOUND_DOCX_QUESTIONS.filter((question) => question.topic === topic);
+    return {
+      topic,
+      title: topic,
+      summary: 'Original question prompts and answer options from Sound.docx. No answer key was supplied.',
+      content: questions
+        .map((question) => [question.prompt, ...question.options].join('\n'))
+        .join('\n\n'),
+    };
+  });
 
 export const SEED_QUESTIONS: SeedQuestion[] = [
   // ===================== PHYSICS QUIZ (UG1, UG2, UG3) =====================

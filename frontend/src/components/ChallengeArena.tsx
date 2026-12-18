@@ -6,11 +6,13 @@ import {
   GameSoundToggle,
   TimerWarningAnimation,
   WrongAnswerAnimation,
-  playGameSound,
+  playAnswerFeedback,
+  unlockGameAudio,
 } from './GameEffects';
 import { MathText } from './MathText';
 import { CHALLENGE_CATEGORY_LABELS } from '../shared/physicsRules';
 import type { ChallengeAnswerFeedback, ChallengeSessionStartResponse } from '../shared/types';
+import { apiRequest } from '../api/client';
 
 interface ChallengeArenaProps {
   session: ChallengeSessionStartResponse;
@@ -73,6 +75,7 @@ export function ChallengeArena({
   const [showCalc, setShowCalc] = useState(false);
   const [calcExpr, setCalcExpr] = useState('');
   const [calcResult, setCalcResult] = useState('');
+  const [securityWarning, setSecurityWarning] = useState('');
 
   // Match the Formula state per question
   const [selectedLeftItem, setSelectedLeftItem] = useState<string | null>(null);
@@ -82,6 +85,7 @@ export function ChallengeArena({
   const pendingQuestionIdsRef = useRef(new Set<number>());
   const checkedQuestionIdsRef = useRef(new Set<number>());
   const currentQuestionIdRef = useRef<number | null>(null);
+  const securityReportAtRef = useRef<Record<string, number>>({});
   const question = session.questions[currentIdx];
   currentQuestionIdRef.current = question?.id ?? null;
 
@@ -126,6 +130,101 @@ export function ChallengeArena({
       return () => window.clearTimeout(advance);
     }
   }, [timeLeft, currentIdx, question, session.questions.length, feedbackByQuestion]);
+
+  useEffect(() => {
+    if (submitting) return;
+
+    const reportSecurityEvent = (action: string, label: string) => {
+      const now = Date.now();
+      if (now - (securityReportAtRef.current[action] ?? 0) < 1500) return;
+      securityReportAtRef.current[action] = now;
+      setSecurityWarning(label);
+      window.setTimeout(() => setSecurityWarning(''), 3500);
+
+      void apiRequest(`/api/challenges/${session.sessionId}/security-event`, {
+        method: 'POST',
+        body: JSON.stringify({
+          action,
+          questionId: currentQuestionIdRef.current,
+        }),
+      }).catch(() => {});
+    };
+
+    const preventCopy = (event: ClipboardEvent) => {
+      event.preventDefault();
+      reportSecurityEvent(
+        event.type === 'paste'
+          ? 'CHALLENGE_PASTE_ATTEMPT'
+          : event.type === 'cut'
+            ? 'CHALLENGE_CUT_ATTEMPT'
+            : 'CHALLENGE_COPY_ATTEMPT',
+        `${event.type === 'paste' ? 'Pasting' : event.type === 'cut' ? 'Cutting' : 'Copying'} is disabled during a challenge.`,
+      );
+    };
+    const preventContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      reportSecurityEvent('CHALLENGE_CONTEXT_MENU_ATTEMPT', 'Right-click actions are disabled during a challenge.');
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      const screenshotKey =
+        key === 'printscreen' ||
+        event.key === 'PrintScreen' ||
+        ((event.metaKey || event.ctrlKey) && event.shiftKey && key === 's');
+      if (screenshotKey) {
+        event.preventDefault();
+        reportSecurityEvent(
+          'CHALLENGE_SCREENSHOT_ATTEMPT',
+          'Screenshot and screen-capture actions are disabled during a challenge.',
+        );
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && ['c', 'v', 'x', 'a', 'p'].includes(key)) {
+        event.preventDefault();
+        const action =
+          key === 'v'
+            ? 'CHALLENGE_PASTE_ATTEMPT'
+            : key === 'x'
+              ? 'CHALLENGE_CUT_ATTEMPT'
+              : key === 'c'
+                ? 'CHALLENGE_COPY_ATTEMPT'
+                : key === 'p'
+                  ? 'CHALLENGE_PRINT_ATTEMPT'
+                  : 'CHALLENGE_SELECT_ALL_ATTEMPT';
+        reportSecurityEvent(action, 'Copy, paste, print, and text-selection shortcuts are disabled during a challenge.');
+      }
+      if (event.key === 'F12' || ((event.ctrlKey || event.metaKey) && event.shiftKey && ['i', 'j', 'c'].includes(key))) {
+        event.preventDefault();
+        reportSecurityEvent('CHALLENGE_DEVTOOLS_ATTEMPT', 'Developer tools are disabled during a challenge.');
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        reportSecurityEvent('CHALLENGE_TAB_SWITCH', 'Leaving or switching the challenge tab was recorded.');
+      }
+    };
+    const handleWindowBlur = () => {
+      reportSecurityEvent('CHALLENGE_WINDOW_SWITCH', 'Leaving the challenge window was recorded.');
+    };
+
+    document.addEventListener('copy', preventCopy);
+    document.addEventListener('cut', preventCopy);
+    document.addEventListener('paste', preventCopy);
+    document.addEventListener('contextmenu', preventContextMenu);
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleWindowBlur);
+
+    return () => {
+      document.removeEventListener('copy', preventCopy);
+      document.removeEventListener('cut', preventCopy);
+      document.removeEventListener('paste', preventCopy);
+      document.removeEventListener('contextmenu', preventContextMenu);
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [session.sessionId, submitting]);
 
   const triggerConfirmPulse = () => {
     const container = particleLayerRef.current;
@@ -192,6 +291,7 @@ export function ChallengeArena({
     setCheckingByQuestion((prev) => ({ ...prev, [questionId]: true }));
     setAnswerError('');
     setQuestionAnswer(answer, unit);
+    unlockGameAudio();
 
     try {
       const feedback = await onCheckAnswer({
@@ -208,7 +308,7 @@ export function ChallengeArena({
       if (currentQuestionIdRef.current === questionId) {
         setFeedbackAnimationQuestionId(questionId);
       }
-      playGameSound(feedback.answerStatus);
+      playAnswerFeedback(feedback.answerStatus);
     } catch (error) {
       setAnswerError(error instanceof Error ? error.message : 'Unable to check this answer.');
     } finally {
@@ -295,6 +395,11 @@ export function ChallengeArena({
 
   return (
     <div className="arena-screen max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      {securityWarning && (
+        <div role="alert" className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-700 dark:text-amber-300">
+          {securityWarning}
+        </div>
+      )}
       {/* Header Telemetry Bar */}
       <div className="arena-panel rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">

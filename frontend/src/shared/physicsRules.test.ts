@@ -219,6 +219,44 @@ Explanation: Newton's second law expresses force as rate of change of momentum.
   assert.equal(parsed[1].correctAnswer, 'F = dp/dt');
 });
 
+test('parseDocumentTextToQuestions maps a numbered answer key and section difficulties', () => {
+  const sample = `
+Easy Questions
+1. What produces sound?
+A) Light
+B) Vibrations
+C) Heat
+D) Electricity
+
+Tough Questions
+2. What is the wave speed?
+A) 100 m/s
+B) 200 m/s
+C) 400 m/s
+D) 500 m/s
+
+Answer Key
+Easy
+1. B) Vibrations
+Tough
+2. C) 400 m/s
+
+Practice Test – Without Answers
+1. What is frequency?
+`;
+  const parsed = parseDocumentTextToQuestions(sample, {
+    category: 'physics_quiz',
+    difficulty: 'medium',
+  });
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].valid, true);
+  assert.equal(parsed[0].correctAnswer, 'Vibrations');
+  assert.equal(parsed[0].difficulty, 'easy');
+  assert.equal(parsed[1].valid, true);
+  assert.equal(parsed[1].correctAnswer, '400 m/s');
+  assert.equal(parsed[1].difficulty, 'difficult');
+});
+
 test('normalizeSpreadsheetRows parses Excel rows into validated questions', () => {
   const rows = [
     {

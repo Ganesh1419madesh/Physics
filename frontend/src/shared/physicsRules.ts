@@ -367,6 +367,92 @@ export function parseDocumentTextToQuestions(
   const normalized = rawText.replace(/\r\n/g, '\n').trim();
   if (!normalized) return [];
 
+  const answerKeyIndex = normalized.search(/^\s*Answer\s+Key\s*$/im);
+  if (answerKeyIndex >= 0) {
+    const questionText = normalized.slice(0, answerKeyIndex);
+    const answerText = normalized.slice(answerKeyIndex);
+    const answerByNumber = new Map<number, { letter: string; text: string }>();
+    for (const line of answerText.split('\n').map((entry) => entry.trim()).filter(Boolean)) {
+      const answerMatch = line.match(/^(\d{1,2})\.\s*([A-D])\)\s*(.+)$/i);
+      if (answerMatch) {
+        answerByNumber.set(Number(answerMatch[1]), {
+          letter: answerMatch[2].toUpperCase(),
+          text: answerMatch[3].trim(),
+        });
+      }
+    }
+
+    const extracted: Array<{
+      number: number;
+      prompt: string;
+      options: string[];
+      difficulty: Exclude<Difficulty, 'mixed'>;
+    }> = [];
+    let activeDifficulty = defaults.difficulty;
+    let currentQuestion: (typeof extracted)[number] | undefined;
+    for (const line of questionText.split('\n').map((entry) => entry.trim()).filter(Boolean)) {
+      if (/^easy(?:\s+questions)?$/i.test(line)) {
+        activeDifficulty = 'easy';
+        continue;
+      }
+      if (/^intermediate(?:\s+questions)?$/i.test(line)) {
+        activeDifficulty = 'medium';
+        continue;
+      }
+      if (/^(?:tough|difficult)(?:\s+questions)?$/i.test(line)) {
+        activeDifficulty = 'difficult';
+        continue;
+      }
+
+      const questionMatch = line.match(/^(\d{1,2})\.\s+(.+)$/);
+      if (questionMatch) {
+        currentQuestion = {
+          number: Number(questionMatch[1]),
+          prompt: questionMatch[2].trim(),
+          options: [],
+          difficulty: activeDifficulty,
+        };
+        extracted.push(currentQuestion);
+        continue;
+      }
+
+      const optionMatch = line.match(/^[A-D]\)\s*(.+)$/i);
+      if (optionMatch && currentQuestion) {
+        currentQuestion.options.push(optionMatch[1].trim());
+      } else if (currentQuestion && currentQuestion.options.length === 0) {
+        currentQuestion.prompt = `${currentQuestion.prompt} ${line}`.trim();
+      }
+    }
+
+    return extracted.map((question, index) => {
+      const answerKey = answerByNumber.get(question.number);
+      const answerIndex = answerKey ? answerKey.letter.charCodeAt(0) - 65 : -1;
+      const correctAnswer = answerIndex >= 0 ? question.options[answerIndex] ?? '' : '';
+      const valid =
+        question.prompt.length >= 6 &&
+        correctAnswer.length > 0 &&
+        question.options.length >= 2 &&
+        (!answerKey || question.options[answerIndex] === answerKey.text);
+      const validationNote = !answerKey
+        ? 'Missing answer key'
+        : !valid
+        ? 'Verify the answer key and options'
+        : undefined;
+      return {
+        tempId: `doc-q-${question.number || index + 1}`,
+        prompt: question.prompt,
+        category: defaults.category,
+        difficulty: question.difficulty,
+        options: question.options,
+        correctAnswer,
+        formulaLatex: '',
+        explanation: 'Verified against the answer key included in the document.',
+        valid,
+        validationNote,
+      };
+    });
+  }
+
   // Split by question headers such as "1.", "Q1.", "Q1:", "Question 1:"
   const blocks = normalized
     .split(/\n(?=(?:Q(?:uestion)?\s*\d+[:.)]|\d+[:.)]\s+))/i)

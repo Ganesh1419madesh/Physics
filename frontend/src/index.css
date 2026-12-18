@@ -277,6 +277,52 @@
   transform: translateY(-1px);
 }
 
+.game-feedback-settings > summary::-webkit-details-marker {
+  display: none;
+}
+
+.arena-feedback-overlay {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 5.5rem 1rem 1rem;
+  border: 7px solid;
+  pointer-events: none;
+  animation: arena-screen-feedback 900ms ease-out both;
+}
+
+.arena-feedback-overlay > span {
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 0.6rem 1rem;
+  background: rgba(2, 8, 20, 0.92);
+  color: #f8fafc;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.28);
+}
+
+.arena-feedback-overlay-correct {
+  color: #4ade80;
+  box-shadow: inset 0 0 32px rgba(74, 222, 128, 0.35);
+}
+
+.arena-feedback-overlay-wrong {
+  color: #fb5368;
+  box-shadow: inset 0 0 32px rgba(251, 83, 104, 0.3);
+}
+
+@keyframes arena-screen-feedback {
+  0% { opacity: 0; }
+  15% { opacity: 1; }
+  72% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+
 .arena-button-primary,
 .arena-button-secondary {
   min-height: 40px;
@@ -753,6 +799,10 @@
     top: 0.6rem;
     right: 0.6rem;
   }
+  .arena-feedback-overlay {
+    border-width: 5px;
+    padding-top: 5rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -775,6 +825,10 @@
   .arena-victory-content,
   .arena-victory-trophy {
     animation: none !important;
+  }
+  .arena-feedback-overlay {
+    animation: none !important;
+    opacity: 1;
   }
 }
 

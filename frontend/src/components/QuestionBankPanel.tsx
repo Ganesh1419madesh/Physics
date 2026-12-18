@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Plus, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { MathText } from './MathText';
+import { ImportedQuestionReviewPanel } from './ImportedQuestionReviewPanel';
 import { CHALLENGE_CATEGORY_LABELS } from '../shared/physicsRules';
 import type {
   AcademicYear,
@@ -140,6 +141,8 @@ export function QuestionBankPanel({
           <span>{showCreate ? 'Close Form' : 'Add Question'}</span>
         </button>
       </div>
+
+      {!lockedCategory && user.role === 'admin' && <ImportedQuestionReviewPanel units={units} />}
 
       {formMessage && (
         <div role="status" className="p-3 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-xs text-cyan-600 dark:text-cyan-300">

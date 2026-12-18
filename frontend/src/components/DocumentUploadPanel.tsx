@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, FileUp, Save, Send } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { CHALLENGE_CATEGORY_LABELS } from '../shared/physicsRules';
@@ -18,24 +18,6 @@ interface DocumentUploadPanelProps {
   onCommitted?: () => void;
 }
 
-const SAMPLE_DOC_TEXT = `1. State the SI unit of magnetic flux density.
-A) Weber
-B) Tesla
-C) Henry
-D) Farad
-Answer: B
-Formula: B = \\Phi / A
-Explanation: Magnetic flux density (B) is measured in Tesla (Wb/m^2).
-
-2. What is the escape velocity from Earth's surface?
-A) 7.9 km/s
-B) 11.2 km/s
-C) 9.8 km/s
-D) 15.4 km/s
-Answer: B
-Formula: v_e = \\sqrt{2gR}
-Explanation: Escape velocity v_e = \\sqrt{2GM/R} evaluates to 11.2 km/s for Earth.`;
-
 export function DocumentUploadPanel({
   user,
   years,
@@ -44,7 +26,7 @@ export function DocumentUploadPanel({
 }: DocumentUploadPanelProps) {
   const [yearId, setYearId] = useState<number>(years[0]?.id ?? 1);
   const yearUnits = units.filter((u) => u.academicYearId === yearId);
-  const [unitId, setUnitId] = useState<number>(yearUnits[0]?.id ?? units[0]?.id ?? 1);
+  const [unitId, setUnitId] = useState<number | ''>(yearUnits[0]?.id ?? '');
   const [category, setCategory] = useState<ChallengeCategory>('physics_quiz');
   const [difficulty, setDifficulty] = useState<Exclude<Difficulty, 'mixed'>>('medium');
   const [file, setFile] = useState<File | null>(null);
@@ -58,6 +40,12 @@ export function DocumentUploadPanel({
   const [error, setError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
 
+  useEffect(() => {
+    if (!yearUnits.some((unit) => unit.id === unitId)) {
+      setUnitId(yearUnits[0]?.id ?? '');
+    }
+  }, [unitId, units, yearId]);
+
   const handleParseDocument = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
@@ -66,6 +54,10 @@ export function DocumentUploadPanel({
 
     if (!file && !rawTextOverride.trim()) {
       setError('Upload a .docx, .pdf, .xlsx, .csv, or .txt file, or paste structured question text.');
+      return;
+    }
+    if (!unitId) {
+      setError('Add a physics unit to this academic year before importing quiz questions.');
       return;
     }
 
@@ -116,7 +108,12 @@ export function DocumentUploadPanel({
     setError('');
     setSaving(true);
     try {
-      const res = await apiRequest<{ ok: boolean; inserted: number; status: string }>(
+      const res = await apiRequest<{
+        ok: boolean;
+        inserted: number;
+        skippedDuplicates: number;
+        status: string;
+      }>(
         `/api/documents/${importId}/commit`,
         {
           method: 'POST',
@@ -126,7 +123,11 @@ export function DocumentUploadPanel({
           }),
         }
       );
-      setStatusMsg(`Saved ${res.inserted} verified questions with status: ${res.status}.`);
+      setStatusMsg(
+        `Saved ${res.inserted} new verified question(s)` +
+          (res.skippedDuplicates > 0 ? `; skipped ${res.skippedDuplicates} duplicate(s)` : '') +
+          ` with status: ${res.status}.`
+      );
       setPreviewQuestions([]);
       setImportId(null);
       setFile(null);
@@ -177,7 +178,7 @@ export function DocumentUploadPanel({
                   const nextY = Number(e.target.value);
                   setYearId(nextY);
                   const firstU = units.find((u) => u.academicYearId === nextY);
-                  if (firstU) setUnitId(firstU.id);
+                  setUnitId(firstU?.id ?? '');
                 }}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
               >
@@ -194,9 +195,12 @@ export function DocumentUploadPanel({
               <select
                 id="doc-unit"
                 value={unitId}
-                onChange={(e) => setUnitId(Number(e.target.value))}
+                onChange={(e) => setUnitId(e.target.value ? Number(e.target.value) : '')}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
               >
+                <option value="">
+                  {yearUnits.length > 0 ? 'Select a physics unit' : 'No units configured for this year'}
+                </option>
                 {yearUnits.map((u) => (
                   <option key={u.id} value={u.id}>
                     Unit {u.unitNumber}: {u.name}
@@ -255,13 +259,6 @@ export function DocumentUploadPanel({
                 <label htmlFor="doc-paste" className="font-semibold">
                   Or Paste Question Text / OCR Output
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setRawTextOverride(SAMPLE_DOC_TEXT)}
-                  className="text-cyan-600 dark:text-cyan-400 hover:underline"
-                >
-                  Load Sample Questions
-                </button>
               </div>
               <textarea
                 id="doc-paste"
@@ -276,7 +273,7 @@ export function DocumentUploadPanel({
 
           <button
             type="submit"
-            disabled={parsing}
+            disabled={parsing || !unitId}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold disabled:opacity-60"
           >
             <FileUp className="w-4 h-4" />

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { Eye, EyeOff, Loader2, Lock, User } from 'lucide-react';
 import { apiRequest, setAuthToken } from '../api/client';
 import type { AuthUser } from '../shared/types';
@@ -19,6 +19,15 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [adminStatus, setAdminStatus] = useState<{
+    claimed: boolean;
+    envConfigured: boolean;
+    adminExists: boolean;
+  } | null>(null);
+  const [adminName, setAdminName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminSetupKey, setAdminSetupKey] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
 
   // First-login forced password change state (shown only after DOB sign-in)
   const [pendingUser, setPendingUser] = useState<AuthUser | null>(null);
@@ -38,6 +47,20 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
 
   const loginBtnRef = useRef<HTMLButtonElement | null>(null);
   const lastRippleAtRef = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ claimed: boolean; envConfigured: boolean; adminExists: boolean }>('/api/auth/admin-status')
+      .then((status) => {
+        if (active) setAdminStatus(status);
+      })
+      .catch((statusError: unknown) => {
+        if (active) setError(statusError instanceof Error ? statusError.message : 'Unable to check administrator setup.');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const triggerLoginEnergyEffect = (clientX?: number, clientY?: number) => {
     const now = Date.now();
@@ -100,6 +123,34 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAdminSetup = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (adminPassword.length < 8) {
+      setError('Administrator password must be at least 8 characters.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/claim-admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          userCode: 'ADMIN001',
+          name: adminName,
+          email: adminEmail,
+          setupKey: adminSetupKey,
+          password: adminPassword,
+        }),
+      });
+      setAuthToken(data.token);
+      onAuthenticated(data.user);
+    } catch (setupError) {
+      setError(setupError instanceof Error ? setupError.message : 'Unable to initialize administrator.');
     } finally {
       setLoading(false);
     }
@@ -228,6 +279,79 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
                   </button>
                 </form>
               </div>
+            ) : adminStatus && !adminStatus.claimed ? (
+              <form onSubmit={handleAdminSetup} className="space-y-4">
+                <h1 className="font-display text-center text-2xl font-bold tracking-[0.12em] text-white">
+                  Administrator Setup
+                </h1>
+                <p className="text-center text-xs text-slate-400">
+                  {adminStatus.adminExists
+                    ? 'Set the administrator password to activate this account.'
+                    : 'Create the first administrator account for this empty database.'}
+                </p>
+                {error && (
+                  <div role="alert" className="rounded-xl border border-rose-400/40 bg-rose-500/15 p-3 text-center text-xs text-rose-200">
+                    {error}
+                  </div>
+                )}
+                {!adminStatus.adminExists && !adminStatus.envConfigured ? (
+                  <p role="alert" className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-200">
+                    Configure ADMIN_DEFAULT_PASSCODE in the backend environment, then restart the server to securely initialize the first administrator.
+                  </p>
+                ) : (
+                  <>
+                    {!adminStatus.adminExists && (
+                      <>
+                        <input
+                          required
+                          value={adminName}
+                          onChange={(event) => setAdminName(event.target.value)}
+                          placeholder="Administrator name"
+                          aria-label="Administrator name"
+                          className="w-full h-11 px-3.5 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500"
+                        />
+                        <input
+                          required
+                          type="email"
+                          value={adminEmail}
+                          onChange={(event) => setAdminEmail(event.target.value)}
+                          placeholder="Administrator email"
+                          aria-label="Administrator email"
+                          className="w-full h-11 px-3.5 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500"
+                        />
+                        <input
+                          required
+                          type="password"
+                          value={adminSetupKey}
+                          onChange={(event) => setAdminSetupKey(event.target.value)}
+                          placeholder="Administrator setup passcode"
+                          aria-label="Administrator setup passcode"
+                          autoComplete="off"
+                          className="w-full h-11 px-3.5 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500"
+                        />
+                      </>
+                    )}
+                    <input
+                      required
+                      type="password"
+                      minLength={8}
+                      value={adminPassword}
+                      onChange={(event) => setAdminPassword(event.target.value)}
+                      placeholder="Choose administrator password (8+ characters)"
+                      aria-label="Choose administrator password"
+                      autoComplete="new-password"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500"
+                    />
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="physics-btn-electric w-full h-11 rounded-xl bg-gradient-to-r from-blue-600 via-cyan-500 to-indigo-600 text-white font-semibold text-sm disabled:opacity-60"
+                    >
+                      {loading ? 'Setting up...' : 'Create Administrator'}
+                    </button>
+                  </>
+                )}
+              </form>
             ) : (
               <form onSubmit={handleLoginSubmit} noValidate className="space-y-6">
                 <h1
