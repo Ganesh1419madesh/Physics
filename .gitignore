@@ -8,3 +8,4 @@ coverage/
 !.env.example
 /backend/data/
 /.aistudio/
+frontend/desktop/dist-electron/
