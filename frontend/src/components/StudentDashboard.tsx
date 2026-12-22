@@ -1,36 +1,37 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  Activity,
   Atom,
   Award,
+  BellRing,
   BookOpen,
   Calculator,
   CheckCircle2,
-  Compass,
-  Download,
+  ChevronRight,
+  Clock3,
   Flame,
   FunctionSquare,
-  GitCompareArrows,
-  HelpCircle,
-  Moon,
+  Gauge,
+  Gamepad2,
+  GraduationCap,
+  Layers3,
   Play,
-  RefreshCw,
-  Sun,
-  Sparkles,
+  Settings,
+  ShieldCheck,
+  Target,
   Trophy,
-  Video,
-  Megaphone,
+  Zap,
 } from 'lucide-react';
 import { MathText } from './MathText';
 import { GameFeedbackSettings } from './GameEffects';
 import type { AppSection } from './TopNav';
 import type { OfflineLearningPack } from '../shared/offlineSync';
 import type {
-  AcademicYear,
   ChallengeCategory,
-  PhysicsUnit,
   StudentDashboardData,
+  AcademicYear,
+  PhysicsUnit,
 } from '../shared/types';
-import { CHALLENGE_CATEGORY_LABELS } from '../shared/physicsRules';
 
 interface StudentDashboardProps {
   data: StudentDashboardData;
@@ -50,53 +51,21 @@ interface StudentDashboardProps {
   onSyncOfflineNow?: () => void;
 }
 
-const CHALLENGE_CARDS: Array<{
+const ARENAS: Array<{
+  title: string;
+  subtitle: string;
   category: ChallengeCategory;
-  kicker: string;
-  description: string;
   icon: typeof Atom;
+  accent: 'violet' | 'cyan' | 'amber';
 }> = [
-  {
-    category: 'physics_quiz',
-    kicker: '4-Option Conceptual Arena',
-    description: 'Timed multiple-choice questions with randomized order and step-by-step solutions.',
-    icon: HelpCircle,
-  },
-  {
-    category: 'equation_challenge',
-    kicker: 'Symbolic & Formula Mastery',
-    description: 'Identify laws, rearrange variables, and solve symbolic KaTeX physics expressions.',
-    icon: FunctionSquare,
-  },
-  {
-    category: 'numerical_challenge',
-    kicker: 'Tolerance & SI Unit Solver',
-    description: 'Solve quantitative problems with scientific notation, unit selection, and calculator.',
-    icon: Calculator,
-  },
-  {
-    category: 'true_false',
-    kicker: 'Rapid Concept Verification',
-    description: 'Evaluate fundamental physical statements under countdown with instant theory review.',
-    icon: CheckCircle2,
-  },
-  {
-    category: 'match_formula',
-    kicker: 'Drag-and-Drop Pairing',
-    description: 'Connect physics formulas with their physical definitions via drag or tap matching.',
-    icon: GitCompareArrows,
-  },
-  {
-    category: 'abbreviation',
-    kicker: 'Scientific Nomenclature',
-    description: 'Master SI, LASER, LED, EMF, CRO, NMR, and essential physics laboratory acronyms.',
-    icon: BookOpen,
-  },
+  { title: 'Quiz Battle', subtitle: 'Fast concept combat', category: 'physics_quiz', icon: Gamepad2, accent: 'violet' },
+  { title: 'Formula Quest', subtitle: 'Master laws & symbols', category: 'equation_challenge', icon: FunctionSquare, accent: 'cyan' },
+  { title: 'Time Attack', subtitle: 'Beat the countdown', category: 'numerical_challenge', icon: Gauge, accent: 'amber' },
+  { title: 'Daily Challenge', subtitle: 'Complete today\'s mission', category: 'physics_quiz', icon: Target, accent: 'violet' },
 ];
 
 export function StudentDashboard({
   data,
-  years,
   units,
   theme,
   onToggleTheme,
@@ -112,578 +81,387 @@ export function StudentDashboard({
   onSyncOfflineNow,
 }: StudentDashboardProps) {
   const [lbTab, setLbTab] = useState<'weekly' | 'monthly'>('weekly');
-  const [selectedUnitId, setSelectedUnitId] = useState<number | null>(null);
-  const [activeVideoUrl, setActiveVideoUrl] = useState<string | null>(null);
+  const [revisionFilter, setRevisionFilter] = useState<'all' | '2_mark' | '5_mark'>('all');
+  const [revealedAnswers, setRevealedAnswers] = useState<Set<number>>(new Set());
 
-  const studentUnits = units.filter((u) => u.academicYearId === data.profile.academicYearId);
-  const activeUnit =
-    studentUnits.find((u) => u.id === selectedUnitId) ?? studentUnits[0] ?? units[0];
-  const studyMaterials =
-    data.studyMaterials?.length ? data.studyMaterials : offlinePack?.studyMaterials ?? [];
+  const level = Math.max(1, Math.floor(data.profile.totalPoints / 500) + 1);
+  const xpInLevel = data.profile.totalPoints % 500;
+  const xpPercent = Math.min(100, Math.round((xpInLevel / 500) * 100));
+  const studentUnits = units.filter((unit) => unit.academicYearId === data.profile.academicYearId);
+  const studyMaterials = data.studyMaterials?.length
+    ? data.studyMaterials
+    : offlinePack?.studyMaterials ?? [];
   const leaderboardRows = lbTab === 'weekly' ? data.weeklyLeaderboard : data.monthlyLeaderboard;
+  const revisionCards = useMemo(
+    () => data.railQuestions?.filter((card) => revisionFilter === 'all' || card.subtype === revisionFilter) ?? [],
+    [data.railQuestions, revisionFilter]
+  );
+
+  const missionItems = data.daily.items.slice(0, 3);
+  const completedMissionCount = missionItems.filter((item) => item.completedToday).length;
+  const missionPercent = missionItems.length
+    ? Math.round((completedMissionCount / missionItems.length) * 100)
+    : 0;
+
+  const stats = [
+    { label: 'Total XP', value: data.profile.totalPoints.toLocaleString(), icon: Zap, accent: 'text-violet-400', glow: 'violet' },
+    { label: 'Quizzes completed', value: String(data.profile.completedChallenges), icon: CheckCircle2, accent: 'text-cyan-400', glow: 'cyan' },
+    { label: 'Accuracy', value: `${data.profile.accuracyPct}%`, icon: Target, accent: 'text-emerald-400', glow: 'green' },
+    { label: 'Current rank', value: `#${data.profile.leaderboardRank}`, icon: Trophy, accent: 'text-amber-300', glow: 'amber' },
+    { label: 'Activity streak', value: `${data.profile.currentStreak} days`, icon: Flame, accent: 'text-orange-300', glow: 'amber' },
+  ];
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-8">
-      {/* Workspace Profile & Theme Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-        <div className="flex items-center gap-4">
-          <img
-            src="/src/assets/images/badge_arena_crest_1797261443298.jpg"
-            alt="Department of Physics Arena Crest"
-            referrerPolicy="no-referrer"
-            className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-          />
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              {data.profile.userCode} · Reg {data.profile.registerNumber} · {data.profile.academicYearName}
-            </div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
-              {data.profile.name}
-            </h1>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] hover:border-cyan-500/50 transition-colors whitespace-nowrap"
-          >
-            {theme === 'dark' ? (
-              <Sun className="w-3.5 h-3.5 text-cyan-400" />
-            ) : (
-              <Moon className="w-3.5 h-3.5 text-blue-600" />
-            )}
-            <span>{theme === 'dark' ? 'Light Theme' : 'Dark Theme'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectCategory('physics_quiz')}
-            className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition-colors whitespace-nowrap"
-          >
-            New Challenge
-          </button>
-        </div>
-      </div>
-
-      <GameFeedbackSettings />
-
-      {/* Primary KPI Strip */}
-      <section aria-label="Performance Metrics" className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-        {[
-          { label: 'Total Points', value: data.profile.totalPoints.toLocaleString(), accent: 'text-cyan-600 dark:text-cyan-400' },
-          { label: 'Today Points', value: `+${data.profile.todayPoints}`, accent: 'text-blue-600 dark:text-blue-400' },
-          { label: 'Weekly Points', value: data.profile.weeklyPoints.toLocaleString(), accent: '' },
-          { label: 'Monthly Points', value: data.profile.monthlyPoints.toLocaleString(), accent: '' },
-          { label: 'Completed', value: String(data.profile.completedChallenges), accent: '' },
-          { label: 'Accuracy', value: `${data.profile.accuracyPct}%`, accent: 'text-emerald-600 dark:text-emerald-400' },
-          { label: 'Rank / Streak', value: `#${data.profile.leaderboardRank} · ${data.profile.currentStreak}d`, accent: 'text-violet-600 dark:text-violet-400' },
-        ].map((stat) => (
-          <div
-            key={stat.label}
-            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-4"
-          >
-            <div className="text-xs text-slate-500 dark:text-slate-400">{stat.label}</div>
-            <div className={`font-mono text-xl font-bold tabular-nums mt-1 ${stat.accent}`}>
-              {stat.value}
-            </div>
-          </div>
-        ))}
-      </section>
-
-      {/* Main 6 Challenge Modes */}
-      <section aria-labelledby="challenges-heading" className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-          <div>
-            <h2 id="challenges-heading" className="font-display text-xl sm:text-2xl font-bold">
-              Challenge Arena
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Select a challenge mode to configure academic year, Physics unit, difficulty, and timer.
-            </p>
-          </div>
-          <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
-            Scoring: +50 Correct · +10 Attempt · 0 Unanswered
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {CHALLENGE_CARDS.map((card) => {
-            const Icon = card.icon;
-            return (
-              <div
-                key={card.category}
-                className="arena-challenge-card group rounded-2xl p-5 flex flex-col justify-between transition-colors"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-cyan-600 dark:text-cyan-400">
-                      {card.kicker}
-                    </span>
-                    <Icon className="w-5 h-5 text-blue-500 dark:text-cyan-400 shrink-0" />
-                  </div>
-                  <h3 className="font-display text-lg font-bold">
-                    {CHALLENGE_CATEGORY_LABELS[card.category]}
-                  </h3>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    {card.description}
-                  </p>
+    <div className="esports-dashboard min-h-screen bg-[#08080D] pb-24 text-white lg:pb-10">
+      <main className="mx-auto max-w-[1380px] px-4 py-6 sm:px-6 lg:px-8">
+        <section className="mb-6 grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_360px]" aria-label="Welcome">
+          <div className="welcome-panel relative overflow-hidden rounded-[24px] border border-violet-500/20 bg-[#171421] p-5 sm:p-7">
+            <div className="absolute -right-16 -top-24 h-64 w-64 rounded-full bg-violet-600/10 blur-3xl" />
+            <div className="relative flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
+              <div>
+                <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-cyan-300">
+                  <Activity className="h-4 w-4" />
+                  Player online
                 </div>
-
-                <div className="pt-5">
-                  <button
-                    type="button"
-                    onClick={() => onSelectCategory(card.category)}
-                    className="arena-button-primary w-full py-2.5 px-4 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap"
-                  >
-                    Configure {CHALLENGE_CATEGORY_LABELS[card.category]}
-                  </button>
-                </div>
+                <h1 className="font-display text-2xl font-black sm:text-4xl">
+                  Welcome back, <span className="text-violet-400">{data.profile.name}</span>
+                </h1>
+                <p className="mt-2 text-sm text-[#A99ABF]">
+                  {data.profile.academicYearName} · Level {level} Physics Challenger
+                </p>
               </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Daily Engagement Hub: Daily Challenges + Equation of the Day + Animation of the Day */}
-      <section aria-labelledby="daily-heading" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-6 space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <h2 id="daily-heading" className="font-display text-xl font-bold">
-                Daily Engagement Challenges
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Asia/Kolkata Schedule · {data.daily.kolkataDate} · Current Streak {data.profile.currentStreak} days
-              </p>
-            </div>
-            <Flame className="w-5 h-5 text-amber-500 shrink-0" />
-          </div>
-
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {data.daily.items.map((item) => (
-              <div key={item.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="font-semibold text-sm">{item.title}</div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    Bonus +{item.rewardBonus} pts · {item.completedToday ? 'Completed Today' : 'Available'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={item.completedToday}
-                  onClick={() => onStartDaily(item.dailyType)}
-                  className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    item.completedToday
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 cursor-default'
-                      : 'bg-blue-600 hover:bg-blue-500 text-white'
-                  }`}
-                >
-                  {item.completedToday ? 'Reward Claimed' : 'Attempt Now'}
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="lg:col-span-5 flex flex-col gap-4">
-          {/* Equation of the Day */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-6 space-y-3">
-            <div className="text-xs font-medium text-violet-600 dark:text-violet-400">
-              Equation of the Day · {data.daily.equationOfTheDay.unitName}
-            </div>
-            <div className="font-display text-lg font-bold">{data.daily.equationOfTheDay.title}</div>
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#060B18] border border-slate-200 dark:border-slate-800 text-center overflow-x-auto">
-              <MathText latex={data.daily.equationOfTheDay.formulaLatex} block />
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              {data.daily.equationOfTheDay.meaning}
-            </p>
-          </div>
-
-          {/* Animation of the Day */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900 overflow-hidden relative flex-1 min-h-[180px] flex flex-col justify-end p-6">
-            <img
-              src="/src/assets/images/sim_mechanics_banner_1797261441014.jpg"
-              alt="Physics Simulation Apparatus"
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#060B18] via-[#060B18]/75 to-[#060B18]/25" />
-            <div className="relative z-10 space-y-2 text-white">
-              <div className="text-xs font-medium text-cyan-300">Physics Animation of the Day</div>
-              <div className="font-display text-lg font-bold">{data.daily.animationOfTheDay.title}</div>
-              <p className="text-xs text-slate-300">{data.daily.animationOfTheDay.subtitle}</p>
               <button
                 type="button"
-                onClick={() => onOpenSimulation(data.daily.animationOfTheDay.simId)}
-                className="inline-flex items-center gap-2 mt-1 px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition-colors"
+                onClick={() => onSelectCategory('physics_quiz')}
+                className="arena-button-primary inline-flex h-12 items-center justify-center gap-2 rounded-xl px-5 text-sm font-black"
               >
-                <Compass className="w-3.5 h-3.5" />
-                <span>Launch Interactive Simulation</span>
+                <Gamepad2 className="h-4 w-4" />
+                Quick battle
               </button>
             </div>
           </div>
-        </div>
-      </section>
 
-      {/* Syllabus Units & Learning Materials + Recent Challenges & Leaderboards */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Curriculum Units */}
-        <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-xl font-bold">Academic Syllabus & Unit Notes</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {years.find((y) => y.id === data.profile.academicYearId)?.name ?? 'UG Physics'} · 5 Department Units
-                {offlinePack ? ` · Offline Pack (${offlinePack.questions.length} Qs saved)` : ''}
-              </p>
+          <div className="rounded-[24px] border border-white/[0.07] bg-[#171421] p-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-xs text-[#A99ABF]">Player level</div>
+                <div className="mt-1 font-display text-3xl font-black">LVL {level}</div>
+              </div>
+              <div className="grid h-14 w-14 place-items-center rounded-2xl border border-violet-400/30 bg-violet-500/10">
+                <ShieldCheck className="h-7 w-7 text-violet-400" />
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {pendingSyncCount > 0 && onSyncOfflineNow && (
-                <button
-                  type="button"
-                  disabled={!isOnline || offlineBusy}
-                  onClick={onSyncOfflineNow}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 disabled:opacity-50 whitespace-nowrap"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${offlineBusy ? 'animate-spin' : ''}`} />
-                  <span>Sync {pendingSyncCount} Offline</span>
-                </button>
-              )}
-              {onDownloadOfflinePack && (
-                <button
-                  type="button"
-                  disabled={!isOnline || offlineBusy}
-                  onClick={onDownloadOfflinePack}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:border-cyan-500/60 disabled:opacity-50 whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
-                  <span>{offlinePack ? 'Update Offline Pack' : 'Save for Offline'}</span>
-                </button>
-              )}
+            <div className="mt-5 h-2.5 overflow-hidden rounded-full bg-white/[0.07]">
+              <div className="xp-bar h-full rounded-full bg-gradient-to-r from-violet-600 to-cyan-400" style={{ width: `${xpPercent}%` }} />
+            </div>
+            <div className="mt-2 flex justify-between font-mono text-[10px] text-[#A99ABF]">
+              <span>{xpInLevel} XP</span>
+              <span>500 XP</span>
             </div>
           </div>
+        </section>
 
-          <section className="space-y-3 rounded-xl border border-cyan-500/20 bg-cyan-500/[0.03] p-4">
-            <div className="flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-cyan-500" />
-              <h3 className="font-display text-base font-bold">Approved Topic Materials</h3>
+        <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Student statistics">
+          {stats.map((stat) => {
+            const Icon = stat.icon;
+            return (
+              <article key={stat.label} className="stat-card rounded-[20px] border border-white/[0.07] bg-[#171421] p-4 sm:p-5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#A99ABF] sm:text-xs">{stat.label}</div>
+                    <div className={`mt-2 font-mono text-xl font-black sm:text-3xl ${stat.accent}`}>{stat.value}</div>
+                  </div>
+                  <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/[0.07] bg-white/[0.03]">
+                    <Icon className={`h-4 w-4 ${stat.accent}`} />
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+
+        <section className="mb-6" aria-labelledby="arena-heading">
+          <div className="mb-3 flex items-end justify-between">
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-violet-400">Choose your mode</div>
+              <h2 id="arena-heading" className="mt-1 font-display text-xl font-black sm:text-2xl">Gaming Arena</h2>
             </div>
-            {studyMaterials.filter((material) => material.academicYearId === data.profile.academicYearId).length === 0 ? (
-              <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-slate-700">
-                No approved topic materials are available for this academic year yet.
-              </p>
-            ) : (
-              studyMaterials
-                .filter((material) => material.academicYearId === data.profile.academicYearId)
-                .map((material) => (
-                  <article key={material.id} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#060B18]">
-                    <div className="font-semibold text-sm">{material.topic}: {material.title}</div>
-                    <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                      {material.unitName ? `${material.unitName} · ` : ''}
-                      {material.semester ? `${material.semester} · ` : ''}
-                      {material.sourceFilename}
-                    </div>
-                    {material.summary && <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">{material.summary}</p>}
-                    <pre className="mt-3 whitespace-pre-wrap break-words text-xs leading-relaxed">{material.content}</pre>
-                  </article>
-                ))
-            )}
-          </section>
-
-          <div className="flex flex-wrap gap-1.5">
-            {studentUnits.map((u) => {
-              const active = activeUnit?.id === u.id;
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {ARENAS.map((arena) => {
+              const Icon = arena.icon;
+              const challengeStreak = data.categoryStreaks?.find((item) => item.category === arena.category);
+              const accentClass =
+                arena.accent === 'cyan'
+                  ? 'text-cyan-300 border-cyan-400/20 from-cyan-500/10'
+                  : arena.accent === 'amber'
+                  ? 'text-amber-300 border-amber-400/20 from-amber-500/10'
+                  : 'text-violet-300 border-violet-400/20 from-violet-500/10';
               return (
                 <button
-                  key={u.id}
+                  key={arena.title}
                   type="button"
-                  onClick={() => setSelectedUnitId(u.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                  }`}
+                  onClick={() => {
+                    if (arena.title === 'Daily Challenge' && data.daily.items[0]) {
+                      onStartDaily(data.daily.items[0].dailyType);
+                    } else {
+                      onSelectCategory(arena.category);
+                    }
+                  }}
+                  className={`arena-card group min-h-36 rounded-[20px] border bg-gradient-to-br ${accentClass} to-[#171421] p-5 text-left transition duration-300 hover:-translate-y-1`}
                 >
-                  Unit {u.unitNumber}
+                  <div className="flex items-start justify-between">
+                    <div className="grid h-11 w-11 place-items-center rounded-[14px] border border-white/[0.08] bg-[#08080D]/50">
+                      <Icon className={`h-5 w-5 ${accentClass.split(' ')[0]}`} />
+                    </div>
+                    <ChevronRight className="h-4 w-4 text-[#A99ABF] transition group-hover:translate-x-1 group-hover:text-white" />
+                  </div>
+                  <div className="mt-5 font-display text-base font-black">{arena.title}</div>
+                  <div className="mt-1 text-xs text-[#A99ABF]">{arena.subtitle}</div>
+                  <div className="mt-3 flex items-center gap-1.5 text-xs font-bold text-orange-300">
+                    <Flame className="h-3.5 w-3.5" />
+                    <span>{challengeStreak?.currentStreak ?? 0} answer streak</span>
+                  </div>
                 </button>
               );
             })}
           </div>
+        </section>
 
-          {activeUnit && (
-            <div className="space-y-4 pt-2">
+        <section className="mb-6 grid gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,.55fr)]">
+          <div id="daily-missions" className="rounded-[22px] border border-white/[0.07] bg-[#171421] p-5 sm:p-6">
+            <div className="mb-5 flex items-center justify-between">
               <div>
-                <h3 className="font-display text-lg font-bold">
-                  Unit {activeUnit.unitNumber}: {activeUnit.name}
-                </h3>
-                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">{activeUnit.description}</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-                  Syllabus Topics: {activeUnit.syllabus}
-                </p>
+                <div className="text-xs text-[#A99ABF]">Daily mission</div>
+                <h2 className="mt-1 font-display text-xl font-black">Complete today&apos;s training</h2>
               </div>
-
-              {activeUnit.learningMaterials.length > 0 && (
-                <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  {activeUnit.learningMaterials.map((mat, idx) => (
-                    <div
-                      key={idx}
-                      className="p-4 rounded-xl bg-slate-50 dark:bg-[#060B18] border border-slate-200 dark:border-slate-800 space-y-2"
-                    >
-                      <div className="text-xs font-medium text-cyan-600 dark:text-cyan-400">
-                        {mat.type === 'formula_sheet' ? 'Formula Digest' : 'Study Notes'} · {mat.title}
-                      </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-400">{mat.summary}</p>
-                      <div className="text-sm overflow-x-auto pt-1">
-                        {mat.type === 'formula_sheet' ? (
-                          <MathText latex={mat.content} />
-                        ) : (
-                          <MathText text={mat.content} className={mat.type === 'notes' ? 'whitespace-pre-line' : ''} />
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {data.aiRecommendations
-                ?.filter((recommendation) => recommendation.unitId === activeUnit.id)
-                .map((recommendation) => (
-                  <article
-                    key={recommendation.id}
-                    className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-4"
+              <div className="grid h-11 w-11 place-items-center rounded-full border border-amber-400/20 bg-amber-400/10">
+                <Flame className="h-5 w-5 text-amber-300" />
+              </div>
+            </div>
+            {missionItems.length ? (
+              <div className="space-y-3">
+                {missionItems.map((mission) => (
+                  <button
+                    key={mission.id}
+                    type="button"
+                    onClick={() => onStartDaily(mission.dailyType)}
+                    disabled={mission.completedToday}
+                    className="flex w-full items-center gap-3 rounded-[14px] border border-white/[0.06] bg-white/[0.025] p-3 text-left disabled:opacity-60"
                   >
-                    <div className="flex items-center gap-2 text-xs font-semibold text-cyan-700 dark:text-cyan-300">
-                      <Sparkles className="h-4 w-4" />
-                      Instructor-approved AI revision plan
+                    <div className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${mission.completedToday ? 'bg-emerald-500/15 text-emerald-400' : 'bg-violet-500/15 text-violet-400'}`}>
+                      {mission.completedToday ? <CheckCircle2 className="h-4 w-4" /> : <Zap className="h-4 w-4" />}
                     </div>
-                    <h4 className="mt-2 text-sm font-bold">{recommendation.focus}</h4>
-                    <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">{recommendation.reason}</p>
-                    <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
-                      {recommendation.activities.map((activity) => (
-                        <li key={activity}>{activity}</li>
-                      ))}
-                    </ul>
-                  </article>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-bold">{mission.title}</div>
+                      <div className="mt-1 text-[11px] text-[#A99ABF]">+{mission.rewardBonus} XP reward</div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 text-[#A99ABF]" />
+                  </button>
                 ))}
-            </div>
-          )}
-        </div>
-
-        {/* Leaderboard Preview */}
-        <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Trophy className="w-5 h-5 text-amber-500" />
-              <h2 className="font-display text-xl font-bold">Leaderboard</h2>
-            </div>
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900">
-              <button
-                type="button"
-                onClick={() => setLbTab('weekly')}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
-                  lbTab === 'weekly'
-                    ? 'bg-white dark:bg-blue-600 text-slate-900 dark:text-white'
-                    : 'text-slate-500'
-                }`}
-              >
-                Weekly
-              </button>
-              <button
-                type="button"
-                onClick={() => setLbTab('monthly')}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
-                  lbTab === 'monthly'
-                    ? 'bg-white dark:bg-blue-600 text-slate-900 dark:text-white'
-                    : 'text-slate-500'
-                }`}
-              >
-                Monthly
-              </button>
-            </div>
-          </div>
-
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {leaderboardRows.map((entry) => (
-              <div
-                key={entry.userId}
-                className={`py-3 flex items-center justify-between gap-3 ${
-                  entry.isCurrentUser ? 'text-cyan-600 dark:text-cyan-400 font-semibold' : ''
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="font-mono text-sm w-6 text-slate-500 tabular-nums">#{entry.rank}</span>
-                  <div className="min-w-0">
-                    <div className="text-sm truncate">{entry.studentName}</div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      {entry.academicYearName} · {entry.completedChallenges} challenges
-                    </div>
-                  </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-white/[0.08] py-8 text-center text-sm text-[#A99ABF]">
+                No missions available today.
+              </div>
+            )}
+            {missionItems.length > 0 && (
+              <div className="mt-5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#A99ABF]">Mission progress</span>
+                  <span className="font-mono text-cyan-300">{completedMissionCount}/{missionItems.length}</span>
                 </div>
-                <div className="font-mono text-sm font-bold tabular-nums shrink-0">
-                  {entry.totalPoints.toLocaleString()} pts
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/[0.07]">
+                  <div className="h-full rounded-full bg-gradient-to-r from-violet-600 to-cyan-400 transition-all" style={{ width: `${missionPercent}%` }} />
                 </div>
               </div>
-            ))}
+            )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => onNavigate('leaderboards')}
-            className="w-full py-2 text-xs font-semibold text-cyan-600 dark:text-cyan-400 hover:underline"
-          >
-            View Full College, Year & Unit Leaderboards
-          </button>
-        </div>
-      </section>
-
-      {/* Recently Attempted Challenges, Achievements, Videos & Announcements */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-bold">Recently Attempted Challenges</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('reports')}
-              className="text-xs font-medium text-cyan-600 dark:text-cyan-400 hover:underline"
-            >
-              Detailed Reports
-            </button>
+          <div className="relative overflow-hidden rounded-[22px] border border-cyan-400/15 bg-[#171421] p-5">
+            <div className="absolute right-0 top-0 h-32 w-32 rounded-full bg-cyan-400/[0.07] blur-2xl" />
+            <div className="relative">
+              <div className="flex items-center gap-2 text-xs font-bold text-cyan-300">
+                <Atom className="h-4 w-4" />
+                Continue learning
+              </div>
+              <h2 className="mt-3 font-display text-lg font-black">{data.daily.equationOfTheDay.title}</h2>
+              <div className="mt-5 rounded-xl border border-white/[0.06] bg-[#08080D]/60 p-4">
+                <MathText latex={data.daily.equationOfTheDay.formulaLatex} block className="text-center text-white" />
+              </div>
+              <p className="mt-4 min-h-10 text-xs leading-relaxed text-[#A99ABF]">{data.daily.equationOfTheDay.meaning}</p>
+              <button type="button" onClick={() => onOpenSimulation('projectile')} className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-cyan-400/20 bg-cyan-400/[0.08] text-xs font-bold text-cyan-300">
+                <Play className="h-4 w-4" />
+                Open physics lab
+              </button>
+            </div>
           </div>
-          {data.recentChallenges.length === 0 ? (
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              No challenges attempted yet. Launch your first challenge above to start earning points.
-            </p>
-          ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {data.recentChallenges.map((c) => (
-                <div key={c.id} className="py-3 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold truncate">
-                      {CHALLENGE_CATEGORY_LABELS[c.category]} · {c.unitName}
+        </section>
+
+        <section className="mb-6 grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(320px,.75fr)]">
+          <div className="rounded-[22px] border border-white/[0.07] bg-[#171421] p-5 sm:p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <div className="text-xs text-[#A99ABF]">Performance log</div>
+                <h2 className="mt-1 font-display text-xl font-black">Recent activity</h2>
+              </div>
+              <button type="button" onClick={() => onNavigate('reports')} className="text-xs font-bold text-violet-400">View all</button>
+            </div>
+            {data.recentChallenges.length ? (
+              <div className="divide-y divide-white/[0.06]">
+                {data.recentChallenges.slice(0, 5).map((activity) => (
+                  <div key={activity.id} className="flex items-center gap-3 py-3">
+                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-violet-500/10 text-violet-400">
+                      <Zap className="h-4 w-4" />
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      {c.difficulty} · Marks {c.academicMarks}/{c.maxAcademicMarks} ({c.accuracyPct}%)
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-bold">{activity.category.replaceAll('_', ' ')}</div>
+                      <div className="mt-0.5 text-[11px] text-[#A99ABF]">{activity.academicYearName} · {activity.academicMarks}/{activity.maxAcademicMarks} marks</div>
                     </div>
+                    <div className="font-mono text-sm font-black text-cyan-300">+{activity.pointsAwarded} XP</div>
                   </div>
-                  <div className="font-mono text-sm font-bold text-cyan-600 dark:text-cyan-400 tabular-nums shrink-0">
-                    +{c.pointsAwarded} pts
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-white/[0.08] py-10 text-center text-sm text-[#A99ABF]">
+                No quizzes completed yet. Start your first battle.
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-[22px] border border-white/[0.07] bg-[#171421] p-5">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <div className="text-xs text-[#A99ABF]">College arena</div>
+                <h2 className="mt-1 font-display text-xl font-black">Top players</h2>
+              </div>
+              <button type="button" onClick={() => setLbTab((tab) => tab === 'weekly' ? 'monthly' : 'weekly')} className="rounded-lg border border-white/[0.08] px-3 py-1.5 text-[10px] font-bold text-[#A99ABF]">
+                {lbTab}
+              </button>
+            </div>
+            {leaderboardRows.length ? (
+              <div className="space-y-2">
+                {leaderboardRows.slice(0, 5).map((player) => (
+                  <div key={player.userId} className="flex items-center gap-3 rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2.5">
+                    <div className={`grid h-8 w-8 place-items-center rounded-lg font-mono text-xs font-black ${player.rank === 1 ? 'bg-amber-400/15 text-amber-300' : 'bg-violet-500/10 text-violet-300'}`}>
+                      {player.rank}
+                    </div>
+                    <div className="min-w-0 flex-1 truncate text-sm font-bold">{player.studentName}</div>
+                    <div className="font-mono text-xs text-cyan-300">{player.totalPoints.toLocaleString()} XP</div>
                   </div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-white/[0.08] py-8 text-center text-sm text-[#A99ABF]">
+                Leaderboard standings are not available.
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section id="achievements" className="mb-6 rounded-[22px] border border-white/[0.07] bg-[#171421] p-5 sm:p-6">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <div className="text-xs text-[#A99ABF]">Collection</div>
+              <h2 className="mt-1 font-display text-xl font-black">Achievement showcase</h2>
+            </div>
+            <Award className="h-6 w-6 text-amber-300" />
+          </div>
+          {data.achievements.length ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {data.achievements.slice(0, 8).map((achievement) => (
+                <div key={achievement.id} className={`rounded-[16px] border p-4 ${achievement.unlocked ? 'border-violet-400/30 bg-violet-500/[0.07]' : 'border-white/[0.06] bg-white/[0.02] opacity-60'}`}>
+                  <div className="mb-3 flex items-center justify-between">
+                    <Trophy className={`h-5 w-5 ${achievement.unlocked ? 'text-amber-300' : 'text-[#A99ABF]'}`} />
+                    <span className="text-[9px] font-bold uppercase tracking-wider text-[#A99ABF]">{achievement.unlocked ? 'Unlocked' : 'Locked'}</span>
+                  </div>
+                  <div className="text-sm font-black">{achievement.title}</div>
+                  <div className="mt-1 text-[11px] leading-relaxed text-[#A99ABF]">{achievement.description}</div>
                 </div>
               ))}
             </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-white/[0.08] py-8 text-center text-sm text-[#A99ABF]">No achievements configured.</div>
           )}
-        </div>
+        </section>
 
-        <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <Award className="w-5 h-5 text-cyan-500" />
-            <h2 className="font-display text-lg font-bold">Achievements & Milestones</h2>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {data.achievements.map((a) => (
-              <div
-                key={a.id}
-                className={`p-3.5 rounded-xl border ${
-                  a.unlocked
-                    ? 'border-cyan-500/40 bg-cyan-500/5'
-                    : 'border-slate-200 dark:border-slate-800 opacity-60'
-                }`}
-              >
-                <div className="text-xs font-semibold text-cyan-600 dark:text-cyan-400">
-                  {a.unlocked ? 'Unlocked' : 'Locked'}
-                </div>
-                <div className="text-sm font-bold mt-0.5">{a.title}</div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{a.description}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Learning Videos & Announcements */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <Video className="w-5 h-5 text-blue-500" />
-            <h2 className="font-display text-lg font-bold">Department Learning Videos</h2>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {data.videos.map((v) => (
-              <div
-                key={v.id}
-                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060B18] flex flex-col justify-between gap-3"
-              >
-                <div>
-                  <div className="text-xs text-cyan-600 dark:text-cyan-400">
-                    {v.topicTag} · {v.durationLabel}
-                  </div>
-                  <div className="font-semibold text-sm mt-1">{v.title}</div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{v.description}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveVideoUrl(v.videoUrl)}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-cyan-400 hover:underline"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  <span>Watch Lecture</span>
+        <section className="mb-6 rounded-[22px] border border-white/[0.07] bg-[#171421] p-5 sm:p-6">
+          <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+            <div>
+              <div className="text-xs text-violet-400">Admin study room</div>
+              <h2 className="mt-1 font-display text-xl font-black">2 &amp; 5-mark question deck</h2>
+            </div>
+            <div className="flex rounded-xl border border-white/[0.07] p-1">
+              {(['all', '2_mark', '5_mark'] as const).map((filter) => (
+                <button key={filter} type="button" onClick={() => setRevisionFilter(filter)} className={`rounded-lg px-3 py-1.5 text-[10px] font-bold ${revisionFilter === filter ? 'bg-violet-600 text-white' : 'text-[#A99ABF]'}`}>
+                  {filter === 'all' ? 'All' : filter.replace('_mark', '-mark')}
                 </button>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
+          {revisionCards.length ? (
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {revisionCards.slice(0, 9).map((card) => {
+                const revealed = revealedAnswers.has(card.id);
+                return (
+                  <article key={card.id} className="rounded-[16px] border border-white/[0.07] bg-[#08080D]/55 p-4">
+                    <div className="flex items-center justify-between border-b border-dashed border-white/[0.08] pb-3">
+                      <span className="rounded-full bg-cyan-400/[0.08] px-2.5 py-1 text-[9px] font-black text-cyan-300">{card.subtype === '2_mark' ? '2-MARK' : '5-MARK'}</span>
+                      <span className="max-w-32 truncate text-[10px] text-[#A99ABF]">{card.unitName}</span>
+                    </div>
+                    <div className="mt-3">
+                      <div className="text-[9px] font-bold uppercase tracking-wider text-[#A99ABF]">Question</div>
+                      <MathText text={card.prompt} className="mt-1 block text-sm font-bold leading-relaxed" />
+                    </div>
+                    {revealed && (
+                      <div className="mt-3 border-t border-dashed border-emerald-400/30 pt-3">
+                        <div className="text-[9px] font-bold uppercase tracking-wider text-emerald-400">Answer</div>
+                        <MathText text={card.correctAnswer} className="mt-1 block text-sm font-mono" />
+                        {card.explanation && <p className="mt-2 text-[11px] leading-relaxed text-[#A99ABF]">{card.explanation}</p>}
+                      </div>
+                    )}
+                    <button type="button" onClick={() => setRevealedAnswers((previous) => {
+                      const next = new Set(previous);
+                      if (next.has(card.id)) next.delete(card.id);
+                      else next.add(card.id);
+                      return next;
+                    })} className="mt-4 h-9 w-full rounded-lg border border-violet-400/20 bg-violet-500/[0.08] text-[10px] font-bold text-violet-300">
+                      {revealed ? 'Hide answer' : 'Reveal answer'}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-white/[0.08] py-10 text-center text-sm text-[#A99ABF]">
+              No 2-mark or 5-mark questions have been published.
+            </div>
+          )}
+        </section>
 
-        <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <Megaphone className="w-5 h-5 text-violet-500" />
-            <h2 className="font-display text-lg font-bold">Department Announcements</h2>
-          </div>
-          <div className="space-y-3">
-            {data.announcements.map((ann) => (
-              <div
-                key={ann.id}
-                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#060B18] space-y-1"
-              >
-                <div className="text-xs font-medium text-cyan-600 dark:text-cyan-400">
-                  {ann.priority === 'important' ? 'Priority Notice' : 'Department Update'} · {ann.targetYearName}
-                </div>
-                <div className="font-semibold text-sm">{ann.title}</div>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{ann.body}</p>
+        <section id="sound-settings" className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+          <GameFeedbackSettings />
+          <div className="rounded-[22px] border border-white/[0.07] bg-[#171421] p-5">
+            <div className="flex items-center gap-3">
+              <Settings className="h-5 w-5 text-cyan-400" />
+              <div>
+                <div className="text-sm font-black">Dashboard status</div>
+                <div className="mt-1 text-xs text-[#A99ABF]">{isOnline ? 'Connected to the Physics Arena network' : 'Offline mode active'}</div>
               </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {activeVideoUrl && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-3xl rounded-2xl bg-slate-900 border border-slate-700 overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
-              <span className="text-sm font-semibold text-white">Physics Department Lecture Video</span>
-              <button
-                type="button"
-                onClick={() => setActiveVideoUrl(null)}
-                className="px-3 py-1 rounded-lg bg-slate-800 text-xs text-slate-200 hover:bg-slate-700"
-              >
-                Close
+            </div>
+            {pendingSyncCount > 0 && (
+              <button type="button" onClick={onSyncOfflineNow} disabled={offlineBusy} className="mt-4 h-10 w-full rounded-xl border border-cyan-400/20 text-xs font-bold text-cyan-300">
+                {offlineBusy ? 'Syncing...' : `Sync ${pendingSyncCount} offline result(s)`}
               </button>
-            </div>
-            <div className="aspect-video bg-black">
-              <iframe
-                src={activeVideoUrl}
-                title="Physics Lecture Video"
-                className="w-full h-full"
-                allowFullScreen
-              />
-            </div>
+            )}
+            {offlinePack && (
+              <button type="button" onClick={onDownloadOfflinePack} className="mt-3 h-10 w-full rounded-xl border border-violet-400/20 text-xs font-bold text-violet-300">
+                Refresh offline study pack
+              </button>
+            )}
           </div>
-        </div>
-      )}
+        </section>
+      </main>
     </div>
   );
 }

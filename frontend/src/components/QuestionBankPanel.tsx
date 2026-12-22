@@ -41,6 +41,7 @@ export function QuestionBankPanel({
   const [formUnitId, setFormUnitId] = useState<number>(formUnits[0]?.id ?? units[0]?.id ?? 1);
   const [formCategory, setFormCategory] = useState<ChallengeCategory>(lockedCategory ?? 'physics_quiz');
   const [formDifficulty, setFormDifficulty] = useState<Exclude<Difficulty, 'mixed'>>('medium');
+  const [formDashboardLabel, setFormDashboardLabel] = useState<'none' | '2_mark' | '5_mark'>('none');
   const [formPrompt, setFormPrompt] = useState('');
   const [formFormula, setFormFormula] = useState('');
   const [formOptions, setFormOptions] = useState('Option A, Option B, Option C, Option D');
@@ -89,6 +90,7 @@ export function QuestionBankPanel({
           unitId: formUnitId,
           category: formCategory,
           difficulty: formDifficulty,
+          subtype: formDashboardLabel === 'none' ? null : formDashboardLabel,
           prompt: formPrompt,
           formulaLatex: formFormula,
           options: opts,
@@ -102,6 +104,7 @@ export function QuestionBankPanel({
       setFormFormula('');
       setFormCorrect('');
       setFormExplanation('');
+      setFormDashboardLabel('none');
       setShowCreate(false);
       setFormMessage('Question saved successfully.');
       loadQuestions();
@@ -215,6 +218,18 @@ export function QuestionBankPanel({
                 <option value="easy">Easy</option>
                 <option value="medium">Medium</option>
                 <option value="difficult">Difficult</option>
+              </select>
+            </div>
+            <div>
+              <label className="block mb-1 font-medium">Dashboard Card</label>
+              <select
+                value={formDashboardLabel}
+                onChange={(e) => setFormDashboardLabel(e.target.value as 'none' | '2_mark' | '5_mark')}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+              >
+                <option value="none">No dashboard card</option>
+                <option value="2_mark">2-Mark Question</option>
+                <option value="5_mark">5-Mark Question</option>
               </select>
             </div>
           </div>

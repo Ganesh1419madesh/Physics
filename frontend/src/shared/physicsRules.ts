@@ -1,9 +1,5 @@
 import type { ChallengeCategory, Difficulty, ParsedDocumentQuestion } from './types.ts';
 
-export const CORRECT_ANSWER_POINTS = 50;
-export const WRONG_ANSWER_POINTS = 10;
-export const UNANSWERED_POINTS = 0;
-
 export const ALLOWED_QUESTION_COUNTS = [10, 15, 20, 25, 50] as const;
 
 export const CHALLENGE_CATEGORY_LABELS: Record<ChallengeCategory, string> = {
@@ -25,43 +21,61 @@ export interface ScoreEvaluation {
   accuracyPct: number;
 }
 
-export function calculateChallengeScore(
-  statuses: Array<'correct' | 'wrong' | 'unanswered'>
+
+export function getTimedAnswerPoints(
+  status: 'correct' | 'wrong' | 'unanswered',
+  timeSpentSeconds: number,
+  timerSeconds: number = 15,
+  baseMaxScore: number = 950,
+  finalSecondBonus: number = 50,
+  maxScore: number = 1000
+): number {
+  if (status !== 'correct') return 0;
+  const elapsed = Math.max(0, Math.min(timerSeconds, Number(timeSpentSeconds) || 0));
+  if (elapsed >= timerSeconds) return 0;
+  const remainingSeconds = timerSeconds - elapsed;
+  const normalPoints = baseMaxScore * (remainingSeconds / timerSeconds);
+  const bonus = remainingSeconds === 1 ? finalSecondBonus : 0;
+  return Math.max(0, Math.min(maxScore, Math.round(normalPoints + bonus)));
+}
+
+export function calculateTimedChallengeScore(
+  statuses: Array<'correct' | 'wrong' | 'unanswered'>,
+  timeSpentSeconds: number[],
+  timerSeconds: number = 15,
+  baseMaxScore: number = 950,
+  finalSecondBonus: number = 50,
+  maxScore: number = 1000
 ): ScoreEvaluation {
   let correctCount = 0;
   let wrongCount = 0;
   let unansweredCount = 0;
+  let gamificationPoints = 0;
 
-  for (const status of statuses) {
+  statuses.forEach((status, index) => {
     if (status === 'correct') correctCount += 1;
     else if (status === 'wrong') wrongCount += 1;
     else unansweredCount += 1;
-  }
+    gamificationPoints += getTimedAnswerPoints(
+      status,
+      Number(timeSpentSeconds[index] ?? timerSeconds),
+      timerSeconds,
+      baseMaxScore,
+      finalSecondBonus,
+      maxScore
+    );
+  });
 
   const total = statuses.length;
-  const gamificationPoints =
-    correctCount * CORRECT_ANSWER_POINTS +
-    wrongCount * WRONG_ANSWER_POINTS +
-    unansweredCount * UNANSWERED_POINTS;
-  const academicMarks = correctCount;
-  const maxAcademicMarks = total;
-  const accuracyPct = total > 0 ? Math.round((correctCount / total) * 1000) / 10 : 0;
-
   return {
     correctCount,
     wrongCount,
     unansweredCount,
-    academicMarks,
-    maxAcademicMarks,
+    academicMarks: correctCount,
+    maxAcademicMarks: total,
     gamificationPoints,
-    accuracyPct,
+    accuracyPct: total > 0 ? Math.round((correctCount / total) * 1000) / 10 : 0,
   };
-}
-
-export function getPointsForStatus(status: 'correct' | 'wrong' | 'unanswered'): number {
-  if (status === 'correct') return CORRECT_ANSWER_POINTS;
-  if (status === 'wrong') return WRONG_ANSWER_POINTS;
-  return UNANSWERED_POINTS;
 }
 
 export function evaluateChallengeAnswer(params: {

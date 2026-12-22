@@ -28,6 +28,7 @@ interface ChallengeScreenProps {
   onCheckAnswer: (answer: {
     questionId: number;
     selectedAnswer: string;
+    timeSpentSeconds?: number;
   }) => Promise<ChallengeAnswerFeedback>;
   onSubmit: (
     answers: Array<{
@@ -117,6 +118,7 @@ export function ChallengeScreen({
   const [timeSpentMap, setTimeSpentMap] = useState<Record<number, number>>({});
   const [timeLeft, setTimeLeft] = useState(session.timerSeconds);
   const [checking, setChecking] = useState(false);
+  const [answerStreak, setAnswerStreak] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [checkError, setCheckError] = useState('');
   const [showResults, setShowResults] = useState(false);
@@ -124,11 +126,13 @@ export function ChallengeScreen({
   const [reducedMotion, setReducedMotion] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [vibrationEnabled, setVibrationEnabled] = useState(true);
+  const [masterVolume, setMasterVolume] = useState(70);
   const [soundPreferenceLoaded, setSoundPreferenceLoaded] = useState(false);
   const [audioError, setAudioError] = useState('');
   const [feedbackAnimationQuestionId, setFeedbackAnimationQuestionId] = useState<number | null>(null);
   const [feedbackOverlay, setFeedbackOverlay] = useState<{ kind: 'correct' | 'wrong'; id: number } | null>(null);
   const pendingRef = useRef(new Set<number>());
+  const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const feedbackOverlayIdRef = useRef(0);
   const currentQuestionIdRef = useRef<number | null>(null);
   const feedbackScale = useRef(new Animated.Value(0.82)).current;
@@ -150,6 +154,7 @@ export function ChallengeScreen({
       .then((preferences) => {
         setSoundEnabled(preferences.soundEnabled);
         setVibrationEnabled(preferences.vibrationEnabled);
+        setMasterVolume(preferences.masterVolume);
       })
       .catch((error: unknown) => {
         setAudioError(error instanceof Error ? error.message : 'Unable to load feedback settings.');
@@ -175,6 +180,7 @@ export function ChallengeScreen({
       await saveMobileGameFeedbackPreferences({
         soundEnabled: next,
         vibrationEnabled,
+        masterVolume,
       });
       setSoundEnabled(next);
       setAudioError('');
@@ -189,6 +195,7 @@ export function ChallengeScreen({
       await saveMobileGameFeedbackPreferences({
         soundEnabled,
         vibrationEnabled: next,
+        masterVolume,
       });
       setVibrationEnabled(next);
       setAudioError('');
@@ -204,6 +211,16 @@ export function ChallengeScreen({
   }, [index, session.timerSeconds]);
 
   useEffect(() => {
+    setAnswerStreak(0);
+  }, [session.sessionId]);
+
+  useEffect(() => {
+    return () => {
+      if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     if (result || !current || feedbackMap[current.id] || checking || timeLeft <= 0) return;
     const tick = setTimeout(() => setTimeLeft((value) => Math.max(0, value - 1)), 1000);
     return () => clearTimeout(tick);
@@ -211,6 +228,7 @@ export function ChallengeScreen({
 
   useEffect(() => {
     if (result || timeLeft !== 0 || !current || feedbackMap[current.id]) return;
+    setAnswerStreak(0);
     if (index >= session.questions.length - 1) return;
     const advance = setTimeout(() => setIndex((value) => Math.min(value + 1, session.questions.length - 1)), 850);
     return () => clearTimeout(advance);
@@ -353,12 +371,14 @@ export function ChallengeScreen({
       const answerFeedback = await onCheckAnswer({
         questionId: current.id,
         selectedAnswer: option,
+        timeSpentSeconds: Math.max(0, session.timerSeconds - timeLeft),
       });
       setTimeSpentMap((previous) => ({
         ...previous,
         [current.id]: Math.max(0, session.timerSeconds - timeLeft),
       }));
       setFeedbackMap((previous) => ({ ...previous, [current.id]: answerFeedback }));
+      setAnswerStreak((streak) => answerFeedback.answerStatus === 'correct' ? streak + 1 : 0);
       feedbackOverlayIdRef.current += 1;
       setFeedbackOverlay({ kind: answerFeedback.answerStatus, id: feedbackOverlayIdRef.current });
       if (currentQuestionIdRef.current === current.id) {
@@ -369,6 +389,13 @@ export function ChallengeScreen({
         answerFeedback.answerStatus,
         soundPreferenceLoaded && vibrationEnabled
       );
+      if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
+      if (index < session.questions.length - 1) {
+        advanceTimerRef.current = setTimeout(
+          () => setIndex((value) => Math.min(value + 1, session.questions.length - 1)),
+          answerFeedback.answerStatus === 'wrong' ? 3000 : 1000
+        );
+      }
     } catch (error) {
       setCheckError(error instanceof Error ? error.message : 'Unable to check this answer.');
     } finally {
@@ -406,6 +433,9 @@ export function ChallengeScreen({
         <View style={[styles.timerBadge, timeLeft <= 5 && styles.timerBadgeLow]}>
           <Text style={[styles.timer, timeLeft <= 5 && styles.timerLow]}>{timeLeft}s</Text>
         </View>
+      </View>
+      <View style={styles.answerStreakBadge}>
+        <Text style={styles.answerStreakText}>🔥 Answer streak: {answerStreak}</Text>
       </View>
       <View style={styles.gameUtilityRow}>
         <Pressable disabled={!soundPreferenceLoaded} onPress={() => void toggleSound()} style={styles.soundToggle}>
@@ -475,14 +505,17 @@ export function ChallengeScreen({
               wrong={feedback.answerStatus === 'wrong'}
               reducedMotion={reducedMotion}
             />
-            <Text style={styles.feedbackTitle}>
+            <Text style={[
+              styles.feedbackTitle,
+              feedback.answerStatus === 'wrong' && styles.feedbackWrongTitle,
+            ]}>
               {feedback.answerStatus === 'correct' ? '✓ CORRECT ANSWER!' : '× WRONG ANSWER!'}
             </Text>
             {feedback.answerStatus === 'correct' ? (
               <Text style={styles.pointsEarned}>+{feedback.pointsEarned} POINTS</Text>
             ) : (
               <>
-                <Text style={styles.explanation}>{feedback.explanation}</Text>
+                <Text style={styles.feedbackWrongExplanation}>{feedback.explanation}</Text>
                 <Text style={styles.pointsEarned}>+{feedback.pointsEarned} POINTS</Text>
               </>
             )}
@@ -495,21 +528,19 @@ export function ChallengeScreen({
 
       <View style={styles.actions}>
         <Pressable
-          disabled={index === 0 || checking}
-          onPress={() => setIndex((value) => Math.max(0, value - 1))}
-          style={[styles.secondaryBtn, (index === 0 || checking) && styles.disabledBtn]}
+          disabled={index === 0 || checking || Boolean(feedback)}
+          onPress={() => {
+            if (advanceTimerRef.current) clearTimeout(advanceTimerRef.current);
+            advanceTimerRef.current = setTimeout(() => {
+              setIndex((value) => Math.min(value + 1, session.questions.length - 1));
+              advanceTimerRef.current = null;
+            }, 2000);
+          }}
+          style={[styles.secondaryBtn, (index === 0 || checking || Boolean(feedback)) && styles.disabledBtn]}
         >
           <Text style={styles.secondaryBtnText}>Previous</Text>
         </Pressable>
-        {index + 1 < session.questions.length ? (
-          <Pressable
-            disabled={checking || timeLeft === 0}
-            onPress={() => setIndex((value) => Math.min(value + 1, session.questions.length - 1))}
-            style={[styles.primaryBtn, (checking || timeLeft === 0) && styles.disabledBtn]}
-          >
-            <Text style={styles.primaryBtnText}>Next Question</Text>
-          </Pressable>
-        ) : (
+        {index + 1 >= session.questions.length && (
           <Pressable
             disabled={checking || submitting}
             onPress={() => void finish()}
@@ -572,6 +603,16 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   kicker: { color: '#67E8F9', fontSize: 10, fontWeight: '800', letterSpacing: 1.8 },
   progress: { color: '#F8FAFC', fontSize: 18, fontWeight: '800', marginTop: 4 },
+  answerStreakBadge: {
+    alignSelf: 'flex-start',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 146, 60, 0.35)',
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  answerStreakText: { color: '#FDBA74', fontSize: 12, fontWeight: '800' },
   timerBadge: {
     minWidth: 58,
     alignItems: 'center',
@@ -641,9 +682,10 @@ const styles = StyleSheet.create({
   inlineCorrectAnswer: {
     alignSelf: 'flex-start',
     color: '#A7F3D0',
-    fontSize: 12,
+    fontSize: 15,
+    lineHeight: 22,
     fontWeight: '700',
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
   },
   checkingText: { color: '#67E8F9', fontSize: 12, fontWeight: '700' },
   errorText: { color: '#FCA5A5', fontSize: 12 },
@@ -656,11 +698,18 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   feedbackCorrect: { borderColor: 'rgba(74, 222, 128, 0.75)', backgroundColor: 'rgba(20, 83, 45, 0.32)' },
-  feedbackWrong: { borderColor: 'rgba(248, 113, 113, 0.7)', backgroundColor: 'rgba(127, 29, 29, 0.3)' },
+  feedbackWrong: {
+    minHeight: 112,
+    padding: 18,
+    borderColor: 'rgba(248, 113, 113, 0.7)',
+    backgroundColor: 'rgba(127, 29, 29, 0.3)',
+  },
   feedbackTitle: { color: '#F0FDF4', fontSize: 13, fontWeight: '900', letterSpacing: 1 },
+  feedbackWrongTitle: { fontSize: 16, letterSpacing: 1.8, lineHeight: 24 },
   pointsEarned: { color: '#BBF7D0', fontSize: 11, fontWeight: '900', letterSpacing: 1 },
   correctLine: { color: '#A7F3D0', fontSize: 13, fontWeight: '700' },
   explanation: { color: '#CBD5E1', fontSize: 12, lineHeight: 18 },
+  feedbackWrongExplanation: { color: '#FEE2E2', fontSize: 15, lineHeight: 22 },
   timeoutText: { color: '#FDA4AF', fontSize: 11, fontWeight: '900', letterSpacing: 1 },
   actions: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
   primaryBtn: {

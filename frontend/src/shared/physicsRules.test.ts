@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  calculateChallengeScore,
+  calculateTimedChallengeScore,
+  getTimedAnswerPoints,
   evaluateChallengeAnswer,
   formatChallengeAnswerForDisplay,
   evaluateNumericalAnswer,
@@ -28,33 +29,26 @@ test('formatInlinePhysicsNotation converts bare LaTeX symbols in prose cleanly',
   assert.equal(formatInlinePhysicsNotation('\\lambda \\approx 600 nm'), 'λ ≈ 600 nm');
 });
 
-test('calculateChallengeScore enforces +50 correct, +10 wrong, 0 unanswered and separates academic marks', () => {
-  const result = calculateChallengeScore([
-    'correct',
-    'correct',
-    'correct',
-    'correct',
-    'correct',
-    'correct',
-    'correct',
-    'wrong',
-    'wrong',
-    'wrong',
-  ]);
-  assert.equal(result.correctCount, 7);
-  assert.equal(result.wrongCount, 3);
-  assert.equal(result.unansweredCount, 0);
-  assert.equal(result.academicMarks, 7);
-  assert.equal(result.maxAcademicMarks, 10);
-  assert.equal(result.gamificationPoints, 380);
-  assert.equal(result.accuracyPct, 70);
+
+test('timed answer points use 950 normal points plus final-second bonus', () => {
+  assert.equal(getTimedAnswerPoints('correct', 0, 15), 950);
+  assert.equal(getTimedAnswerPoints('correct', 1, 15), 887);
+  assert.equal(getTimedAnswerPoints('correct', 5, 15), 633);
+  assert.equal(getTimedAnswerPoints('correct', 14, 15), 113);
+  assert.equal(getTimedAnswerPoints('correct', 15, 15), 0);
+  assert.equal(getTimedAnswerPoints('wrong', 2, 15), 0);
+  assert.equal(getTimedAnswerPoints('unanswered', 15, 15), 0);
 });
 
-test('calculateChallengeScore awards 0 points for unanswered questions with no negative marking', () => {
-  const result = calculateChallengeScore(['correct', 'unanswered', 'wrong']);
-  assert.equal(result.gamificationPoints, 60);
-  assert.equal(result.academicMarks, 1);
-  assert.equal(result.unansweredCount, 1);
+test('timed challenge score adds each answer points', () => {
+  const result = calculateTimedChallengeScore(
+    ['correct', 'correct', 'correct', 'wrong'],
+    [3, 8, 14, 5],
+    15
+  );
+  assert.equal(result.gamificationPoints, 1316);
+  assert.equal(result.correctCount, 3);
+  assert.equal(result.wrongCount, 1);
 });
 
 test('evaluateChallengeAnswer validates regular, numerical, and formula-match answers consistently', () => {
@@ -348,7 +342,7 @@ test('offlineSync builds offline session, grades locally as pending_sync, and de
   assert.equal(result.syncStatus, 'pending_sync');
   assert.equal(result.academicMarks, 1);
   assert.equal(result.maxAcademicMarks, 2);
-  assert.equal(result.pointsAwarded, 60);
+  assert.equal(result.pointsAwarded, 697);
 
   const once = enqueueOutboxUnique([], outboxItem);
   const twice = enqueueOutboxUnique(once, outboxItem);

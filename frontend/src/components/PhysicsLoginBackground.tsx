@@ -106,9 +106,9 @@ const FLOATING_EQUATIONS: Array<{
 ];
 
 function getParticleColor(hue: SpaceParticle['hue'], alpha: number): string {
-  if (hue === 'cyan') return `rgba(34, 211, 238, ${alpha})`;
-  if (hue === 'violet') return `rgba(167, 139, 250, ${alpha})`;
-  return `rgba(59, 130, 246, ${alpha})`;
+  if (hue === 'cyan') return `rgba(0, 229, 255, ${alpha})`;
+  if (hue === 'violet') return `rgba(151, 71, 255, ${alpha})`;
+  return `rgba(151, 71, 255, ${alpha})`;
 }
 
 export function PhysicsLoginBackground({
@@ -240,10 +240,10 @@ export function PhysicsLoginBackground({
         : 0;
 
       const bands = [
-        { baseY: height * 0.19, amp: 14, freq: 0.011, speed: 1.3, color: 'rgba(34, 211, 238, 0.28)' },
-        { baseY: height * 0.19, amp: 10, freq: 0.015, speed: 1.85, color: 'rgba(139, 92, 246, 0.2)' },
-        { baseY: height * 0.89, amp: 16, freq: 0.01, speed: -1.25, color: 'rgba(56, 189, 248, 0.3)' },
-        { baseY: height * 0.89, amp: 11, freq: 0.016, speed: -1.7, color: 'rgba(37, 99, 235, 0.24)' },
+        { baseY: height * 0.19, amp: 14, freq: 0.011, speed: 1.3, color: 'rgba(0, 229, 255, 0.28)' },
+        { baseY: height * 0.19, amp: 10, freq: 0.015, speed: 1.85, color: 'rgba(151, 71, 255, 0.2)' },
+        { baseY: height * 0.89, amp: 16, freq: 0.01, speed: -1.25, color: 'rgba(0, 229, 255, 0.3)' },
+        { baseY: height * 0.89, amp: 11, freq: 0.016, speed: -1.7, color: 'rgba(151, 71, 255, 0.24)' },
       ];
 
       ctx.save();

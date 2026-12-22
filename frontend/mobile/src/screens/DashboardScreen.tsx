@@ -37,6 +37,7 @@ export function DashboardScreen({
   const [feedbackPreferences, setFeedbackPreferences] = useState<MobileGameFeedbackPreferences>({
     soundEnabled: true,
     vibrationEnabled: true,
+    masterVolume: 70,
   });
   const [feedbackSettingsLoaded, setFeedbackSettingsLoaded] = useState(false);
   const [feedbackSettingsError, setFeedbackSettingsError] = useState('');
@@ -63,7 +64,7 @@ export function DashboardScreen({
     };
   }, []);
 
-  const updateFeedbackPreference = async (key: keyof MobileGameFeedbackPreferences) => {
+  const updateFeedbackPreference = async (key: 'soundEnabled' | 'vibrationEnabled') => {
     const next = { ...feedbackPreferences, [key]: !feedbackPreferences[key] };
     try {
       await saveMobileGameFeedbackPreferences(next);
@@ -153,6 +154,34 @@ export function DashboardScreen({
                   </Text>
                 </Pressable>
               </View>
+              <View style={styles.feedbackToggleRow}>
+                <Text style={styles.feedbackLabel}>Master volume</Text>
+                <View style={styles.feedbackTestRow}>
+                  <Pressable
+                    disabled={!feedbackSettingsLoaded || feedbackPreferences.masterVolume <= 0}
+                    onPress={() => {
+                      const masterVolume = Math.max(0, feedbackPreferences.masterVolume - 10);
+                      const next = { ...feedbackPreferences, masterVolume };
+                      void saveMobileGameFeedbackPreferences(next).then(() => setFeedbackPreferences(next));
+                    }}
+                    style={styles.feedbackTestButton}
+                  >
+                    <Text style={styles.feedbackTestText}>-10</Text>
+                  </Pressable>
+                  <Text style={styles.feedbackLabel}>{feedbackPreferences.masterVolume}%</Text>
+                  <Pressable
+                    disabled={!feedbackSettingsLoaded || feedbackPreferences.masterVolume >= 100}
+                    onPress={() => {
+                      const masterVolume = Math.min(100, feedbackPreferences.masterVolume + 10);
+                      const next = { ...feedbackPreferences, masterVolume };
+                      void saveMobileGameFeedbackPreferences(next).then(() => setFeedbackPreferences(next));
+                    }}
+                    style={styles.feedbackTestButton}
+                  >
+                    <Text style={styles.feedbackTestText}>+10</Text>
+                  </Pressable>
+                </View>
+              </View>
               <View style={styles.feedbackTestRow}>
                 <Pressable disabled={!feedbackSettingsLoaded} onPress={() => void testSound('correct')} style={styles.feedbackTestButton}>
                   <Text style={styles.feedbackTestText}>Test correct sound</Text>
@@ -200,6 +229,28 @@ export function DashboardScreen({
             <Text style={styles.kpiLabel}>Rank</Text>
             <Text style={styles.kpiValue}>#{dashboard.profile.leaderboardRank}</Text>
           </View>
+          <View style={styles.kpiCard}>
+            <Text style={styles.kpiLabel}>Streak</Text>
+            <Text style={styles.kpiValue}>{dashboard.profile.currentStreak} days</Text>
+          </View>
+        </View>
+      ) : null}
+
+      {dashboard?.categoryStreaks?.length ? (
+        <View style={styles.actionsCard}>
+          <Text style={styles.recommendationsTitle}>Challenge Answer Streaks</Text>
+          {dashboard.categoryStreaks
+            .filter((item) => item.category === 'physics_quiz' || item.category === 'equation_challenge' || item.category === 'numerical_challenge')
+            .map((item) => (
+              <View key={item.category} style={styles.recommendationItem}>
+                <Text style={styles.recommendationFocus}>
+                  {item.category.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())}
+                </Text>
+                <Text style={styles.recommendationReason}>
+                  Current: {item.currentStreak} · Best: {item.longestStreak}
+                </Text>
+              </View>
+            ))}
         </View>
       ) : null}
 

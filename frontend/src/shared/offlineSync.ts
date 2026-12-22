@@ -1,7 +1,7 @@
 import {
-  calculateChallengeScore,
+  calculateTimedChallengeScore,
   evaluateChallengeAnswer,
-  getPointsForStatus,
+  getTimedAnswerPoints,
   shuffleArray,
 } from './physicsRules';
 import type {
@@ -169,14 +169,18 @@ export function gradeOfflineChallenge(params: {
           ? `${q.correctAnswer} ${q.expectedUnit}`
           : q.correctAnswer,
       answerStatus: status,
-      pointsEarned: getPointsForStatus(status),
+      pointsEarned: getTimedAnswerPoints(status, spent, params.session.timerSeconds),
       formulaLatex: q.formulaLatex,
       explanation: q.explanation,
       stepByStep: q.stepByStep ?? [],
     });
   }
 
-  const scoreEval = calculateChallengeScore(statuses);
+  const scoreEval = calculateTimedChallengeScore(
+    statuses,
+    reviewItems.map((item) => params.answers.find((answer) => answer.questionId === item.questionId)?.timeSpentSeconds ?? params.session.timerSeconds),
+    params.session.timerSeconds
+  );
 
   const result: ChallengeResultSummary = {
     sessionId: params.session.sessionId,

@@ -4,6 +4,7 @@ import { Vibration } from 'react-native';
 
 const SOUND_KEY = 'pa_mobile_game_sound';
 const VIBRATION_KEY = 'pa_mobile_game_vibration';
+const MASTER_VOLUME_KEY = 'pa_mobile_game_volume';
 
 const SOUND_SOURCES = {
   correct: require('../../assets/audio/correct.wav'),
@@ -14,18 +15,25 @@ const SOUND_SOURCES = {
 export interface MobileGameFeedbackPreferences {
   soundEnabled: boolean;
   vibrationEnabled: boolean;
+  masterVolume: number;
 }
 
 let activeSound: Audio.Sound | null = null;
 
 export async function loadMobileGameFeedbackPreferences(): Promise<MobileGameFeedbackPreferences> {
-  const [soundPreference, vibrationPreference] = await Promise.all([
+  const [soundPreference, vibrationPreference, volumePreference] = await Promise.all([
     AsyncStorage.getItem(SOUND_KEY),
     AsyncStorage.getItem(VIBRATION_KEY),
+    AsyncStorage.getItem(MASTER_VOLUME_KEY),
   ]);
+  const storedVolume = Number(volumePreference);
   return {
     soundEnabled: soundPreference !== 'off',
     vibrationEnabled: vibrationPreference !== 'off',
+    masterVolume:
+      Number.isFinite(storedVolume) && storedVolume >= 0 && storedVolume <= 100
+        ? storedVolume
+        : 70,
   };
 }
 
@@ -35,12 +43,16 @@ export async function saveMobileGameFeedbackPreferences(
   await Promise.all([
     AsyncStorage.setItem(SOUND_KEY, preferences.soundEnabled ? 'on' : 'off'),
     AsyncStorage.setItem(VIBRATION_KEY, preferences.vibrationEnabled ? 'on' : 'off'),
+    AsyncStorage.setItem(MASTER_VOLUME_KEY, String(preferences.masterVolume)),
   ]);
 }
 
 export async function playMobileGameSound(
   kind: keyof typeof SOUND_SOURCES
 ): Promise<void> {
+  const preferences = await loadMobileGameFeedbackPreferences();
+  if (!preferences.soundEnabled) return;
+
   if (activeSound) {
     const previousSound = activeSound;
     activeSound = null;
@@ -58,7 +70,7 @@ export async function playMobileGameSound(
   });
   const { sound } = await Audio.Sound.createAsync(SOUND_SOURCES[kind], {
     shouldPlay: true,
-    volume: 0.2,
+    volume: preferences.masterVolume / 100,
   });
   activeSound = sound;
   sound.setOnPlaybackStatusUpdate((status) => {

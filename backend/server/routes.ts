@@ -24,14 +24,14 @@ import { registerAiAdminRoutes } from './aiRoutes.ts';
 import { registerStudyMaterialRoutes } from './studyMaterialRoutes.ts';
 import {
   ALLOWED_QUESTION_COUNTS,
-  calculateChallengeScore,
+  calculateTimedChallengeScore,
   computeUpdatedStreak,
   evaluateChallengeAnswer,
   evaluateNumericalAnswer,
   getKolkataDateKey,
   getKolkataMonthKey,
   getKolkataWeekStartKey,
-  getPointsForStatus,
+  getTimedAnswerPoints,
   isValidAdminManagedUserId,
   isValidCollegeUserId,
   isValidDobFormat,
@@ -105,8 +105,12 @@ function getSystemChallengeSettings(db: DatabaseSync) {
     minTimerSeconds: 10,
     maxTimerSeconds: 50,
     defaultTimerSeconds: 15,
-    correctPoints: 50,
-    wrongPoints: 10,
+    warningSeconds: 5,
+    maxScore: 1000,
+    baseMaxScore: 950,
+    finalSecondBonus: 50,
+    correctPoints: 1000,
+    wrongPoints: 0,
     unansweredPoints: 0,
     timezone: 'Asia/Kolkata',
   };
@@ -611,6 +615,53 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
         submittedAt: String(r.submitted_at),
       }));
 
+    const categoryAnswerRows = db
+      .prepare(
+        `SELECT cs.category, sa.is_correct, cs.submitted_at, cs.id AS session_id, sa.id AS answer_id
+         FROM student_answers sa
+         JOIN challenge_sessions cs ON cs.id = sa.session_id
+         WHERE cs.user_id = ? AND cs.status = 'completed'
+         ORDER BY cs.submitted_at ASC, cs.id ASC, sa.id ASC`
+      )
+      .all(user.id) as Array<Record<string, unknown>>;
+
+    const categoryStreakMap = new Map<
+      string,
+      { currentStreak: number; longestStreak: number; run: number }
+    >();
+    for (const row of categoryAnswerRows) {
+      const category = String(row.category);
+      const state = categoryStreakMap.get(category) ?? {
+        currentStreak: 0,
+        longestStreak: 0,
+        run: 0,
+      };
+      if (Number(row.is_correct) === 1) {
+        state.run += 1;
+        state.longestStreak = Math.max(state.longestStreak, state.run);
+      } else {
+        state.run = 0;
+      }
+      state.currentStreak = state.run;
+      categoryStreakMap.set(category, state);
+    }
+
+    const categoryStreaks = [
+      'physics_quiz',
+      'equation_challenge',
+      'numerical_challenge',
+      'true_false',
+      'match_formula',
+      'abbreviation',
+    ].map((category) => {
+      const state = categoryStreakMap.get(category);
+      return {
+        category: category as ChallengeCategory,
+        currentStreak: state?.currentStreak ?? 0,
+        longestStreak: state?.longestStreak ?? 0,
+      };
+    });
+
     const aiRecommendations = db
       .prepare(
         `SELECT ar.id, ar.unit_id, ar.recommendation_json, pu.name AS unit_name
@@ -675,6 +726,28 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
         createdAt: String(a.created_at),
       }));
 
+    const railQuestions = db
+      .prepare(
+        `SELECT q.id, q.subtype, q.prompt, q.correct_answer, q.explanation, pu.name AS unit_name
+         FROM questions q
+         JOIN physics_units pu ON pu.id = q.unit_id
+         WHERE q.academic_year_id = ? AND q.status = 'published'
+           AND q.subtype IN ('2_mark', '5_mark')
+         ORDER BY
+           CASE q.subtype WHEN '2_mark' THEN 0 ELSE 1 END,
+           q.id DESC
+         LIMIT 8`
+      )
+      .all(Number(profileRow?.academic_year_id ?? user.academicYearId ?? 0))
+      .map((q: Record<string, unknown>) => ({
+        id: Number(q.id),
+        subtype: String(q.subtype) as '2_mark' | '5_mark',
+        prompt: String(q.prompt),
+        correctAnswer: String(q.correct_answer),
+        explanation: String(q.explanation),
+        unitName: String(q.unit_name),
+      }));
+
     const eqOfDay =
       dailyItems.find((i) => i.dailyType === 'equation') ??
       ({
@@ -729,6 +802,7 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
         currentStreak: Number(profileRow?.current_streak ?? 0),
         longestStreak: Number(profileRow?.longest_streak ?? 0),
       },
+      categoryStreaks,
       achievements,
       daily: {
         kolkataDate: todayKey,
@@ -753,6 +827,7 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       monthlyLeaderboard: queryLeaderboard(db, { scope: 'monthly', currentUserId: user.id }).slice(0, 5),
       videos,
       announcements,
+      railQuestions,
     });
   });
 
@@ -812,7 +887,7 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       : 10;
     const timer = Math.max(
       Number(settings.minTimerSeconds ?? 10),
-      Math.min(Number(settings.maxTimerSeconds ?? 50), Number(timerSeconds || 15))
+      Math.min(Number(settings.maxTimerSeconds ?? 50), Number(timerSeconds || settings.defaultTimerSeconds || 15))
     );
 
     const yearRow = db
@@ -997,7 +1072,7 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       unitName: String(daily.title),
       difficulty: 'mixed',
       questionCount: rows.length,
-      timerSeconds: 30,
+      timerSeconds: 15,
       startedAt: sessionRow.started_at,
       questions: rows.map(mapQuestionForClient),
     });
@@ -1011,15 +1086,14 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       typeof req.body?.selectedAnswer === 'string' ? req.body.selectedAnswer.trim() : '';
     const selectedUnit =
       typeof req.body?.selectedUnit === 'string' ? req.body.selectedUnit.trim() : undefined;
-
     if (!Number.isSafeInteger(sessionId) || !Number.isSafeInteger(questionId) || !selectedAnswer) {
       res.status(400).json({ error: 'A valid question and answer are required.' });
       return;
     }
 
     const session = db
-      .prepare('SELECT status, question_ids_json FROM challenge_sessions WHERE id = ? AND user_id = ?')
-      .get(sessionId, user.id) as { status: string; question_ids_json: string } | undefined;
+      .prepare('SELECT status, question_ids_json, timer_seconds FROM challenge_sessions WHERE id = ? AND user_id = ?')
+      .get(sessionId, user.id) as { status: string; question_ids_json: string; timer_seconds: number } | undefined;
 
     if (!session) {
       res.status(404).json({ error: 'Challenge session not found.' });
@@ -1029,6 +1103,11 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       res.status(409).json({ error: 'Challenge is no longer in progress.' });
       return;
     }
+
+    const timeSpentSeconds = Math.max(
+      0,
+      Math.min(Number(session.timer_seconds), Number(req.body?.timeSpentSeconds ?? 0))
+    );
 
     const questionIds = JSON.parse(session.question_ids_json) as number[];
     if (!questionIds.includes(questionId)) {
@@ -1066,7 +1145,14 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
           ? `${String(question.correct_answer)} ${String(question.expected_unit)}`
           : String(question.correct_answer),
       explanation: String(question.explanation),
-      pointsEarned: getPointsForStatus(answerStatus),
+      pointsEarned: getTimedAnswerPoints(
+        answerStatus,
+        timeSpentSeconds,
+        Number(session.timer_seconds),
+        Number(getSystemChallengeSettings(db).baseMaxScore ?? 950),
+        Number(getSystemChallengeSettings(db).finalSecondBonus ?? 50),
+        Number(getSystemChallengeSettings(db).maxScore ?? 1000)
+      ),
       formulaLatex: question.formula_latex ? String(question.formula_latex) : undefined,
     });
   });
@@ -1086,7 +1172,6 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       'CHALLENGE_SELECT_ALL_ATTEMPT',
       'CHALLENGE_DEVTOOLS_ATTEMPT',
       'CHALLENGE_TAB_SWITCH',
-      'CHALLENGE_WINDOW_SWITCH',
     ]);
 
     if (!Number.isSafeInteger(sessionId) || !allowedActions.has(action)) {
@@ -1217,7 +1302,14 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
             ? `${expected} ${String(q.expected_unit)}`
             : expected,
         answerStatus: status,
-        pointsEarned: getPointsForStatus(status),
+        pointsEarned: getTimedAnswerPoints(
+          status,
+          submitted?.timeSpentSeconds ?? Number(session.timer_seconds),
+          Number(session.timer_seconds),
+          Number(getSystemChallengeSettings(db).baseMaxScore ?? 950),
+          Number(getSystemChallengeSettings(db).finalSecondBonus ?? 50),
+          Number(getSystemChallengeSettings(db).maxScore ?? 1000)
+        ),
         formulaLatex: q.formula_latex ? String(q.formula_latex) : undefined,
         explanation: String(q.explanation),
         stepByStep: JSON.parse(String(q.step_by_step_json || '[]')),
@@ -1225,7 +1317,14 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       });
     }
 
-    const scoreEval = calculateChallengeScore(statuses);
+    const scoreEval = calculateTimedChallengeScore(
+      statuses,
+      reviewItems.map((item) => item.timeSpentSeconds),
+      Number(session.timer_seconds),
+      Number(getSystemChallengeSettings(db).baseMaxScore ?? 950),
+      Number(getSystemChallengeSettings(db).finalSecondBonus ?? 50),
+      Number(getSystemChallengeSettings(db).maxScore ?? 1000)
+    );
     const todayKey = getKolkataDateKey();
     let dailyBonusPoints = 0;
     let dailyChallengeId: number | null = null;
@@ -2644,12 +2743,21 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
   });
 
   app.put('/api/admin/settings', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
-    const body = req.body;
+    const body = req.body as Record<string, unknown>;
+    const normalized = {
+      ...body,
+      maxScore: Math.max(1, Number(body.maxScore ?? 1000)),
+      baseMaxScore: Math.max(0, Number(body.baseMaxScore ?? 950)),
+      finalSecondBonus: Math.max(0, Number(body.finalSecondBonus ?? 50)),
+      warningSeconds: Math.max(1, Number(body.warningSeconds ?? 5)),
+      wrongPoints: 0,
+      unansweredPoints: 0,
+    };
     db.prepare(
       `INSERT INTO system_settings (key, value_json, updated_at)
        VALUES ('challenge_defaults', ?, datetime('now'))
        ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = datetime('now')`
-    ).run(JSON.stringify(body));
+    ).run(JSON.stringify(normalized));
     writeAuditLog(db, {
       userId: req.authUser!.id,
       action: 'SETTINGS_UPDATED',
@@ -2878,7 +2986,7 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
             {
               selectedAnswer: String(a.selectedAnswer ?? '').trim(),
               selectedUnit: a.selectedUnit ? String(a.selectedUnit).trim() : undefined,
-              timeSpentSeconds: Math.max(0, Math.min(50, Number(a.timeSpentSeconds ?? 0))),
+              timeSpentSeconds: Math.max(0, Math.min(15, Number(a.timeSpentSeconds ?? 0))),
             },
           ])
         );
@@ -2937,12 +3045,26 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
                 ? `${selectedRaw} ${submitted.selectedUnit}`
                 : selectedRaw || 'Not Answered',
             status,
-            pointsEarned: getPointsForStatus(status),
-            timeSpentSeconds: submitted?.timeSpentSeconds ?? 0,
+            pointsEarned: getTimedAnswerPoints(
+              status,
+              submitted?.timeSpentSeconds ?? Number(sub.timerSeconds ?? 15),
+              Number(sub.timerSeconds ?? 15),
+              Number(getSystemChallengeSettings(db).baseMaxScore ?? 950),
+              Number(getSystemChallengeSettings(db).finalSecondBonus ?? 50),
+              Number(getSystemChallengeSettings(db).maxScore ?? 1000)
+            ),
+            timeSpentSeconds: submitted?.timeSpentSeconds ?? Number(sub.timerSeconds ?? 15),
           });
         }
 
-        const scoreEval = calculateChallengeScore(statuses);
+        const scoreEval = calculateTimedChallengeScore(
+          statuses,
+          gradedRows.map((row) => row.timeSpentSeconds),
+          Number(sub.timerSeconds ?? 15),
+          Number(getSystemChallengeSettings(db).baseMaxScore ?? 950),
+          Number(getSystemChallengeSettings(db).finalSecondBonus ?? 50),
+          Number(getSystemChallengeSettings(db).maxScore ?? 1000)
+        );
         const yearId = Number(sub.academicYearId ?? qRows[0].academic_year_id);
         const unitId = sub.unitId ? Number(sub.unitId) : null;
         const category = (sub.category ?? String(qRows[0].category)) as ChallengeCategory;
