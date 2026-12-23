@@ -4,7 +4,7 @@ import express from 'express';
 import { DatabaseSync } from 'node:sqlite';
 import type { AddressInfo } from 'node:net';
 import { registerRoutes } from './routes.ts';
-import { verifyPassword } from './auth.ts';
+import { signAuthToken, verifyPassword } from './auth.ts';
 
 test('empty database setup requires the configured passcode and creates one admin', async (t) => {
   const previousPasscode = process.env.ADMIN_DEFAULT_PASSCODE;
@@ -24,7 +24,12 @@ test('empty database setup requires the configured passcode and creates one admi
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       last_login_at TEXT
     );
-    CREATE TABLE student_profiles (user_id INTEGER PRIMARY KEY, register_number TEXT, academic_year_id INTEGER);
+    CREATE TABLE student_profiles (
+      user_id INTEGER PRIMARY KEY,
+      register_number TEXT,
+      academic_year_id INTEGER,
+      department TEXT
+    );
     CREATE TABLE academic_years (
       id INTEGER PRIMARY KEY,
       code TEXT NOT NULL UNIQUE,
@@ -39,6 +44,8 @@ test('empty database setup requires the configured passcode and creates one admi
       name TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       syllabus TEXT NOT NULL DEFAULT '',
+      learning_materials_json TEXT NOT NULL DEFAULT '[]',
+      is_hidden INTEGER NOT NULL DEFAULT 0,
       UNIQUE (academic_year_id, unit_number)
     );
     CREATE TABLE faculty_profiles (
@@ -57,6 +64,21 @@ test('empty database setup requires the configured passcode and creates one admi
       details TEXT,
       ip_address TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE questions (
+      id INTEGER PRIMARY KEY,
+      academic_year_id INTEGER NOT NULL,
+      unit_id INTEGER NOT NULL,
+      status TEXT NOT NULL
+    );
+    CREATE TABLE system_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+    CREATE TABLE study_materials (academic_year_id INTEGER NOT NULL, unit_id INTEGER);
+    CREATE TABLE question_import_drafts (academic_year_id INTEGER NOT NULL, unit_id INTEGER);
+    CREATE TABLE ai_generated_questions (academic_year_id INTEGER NOT NULL, unit_id INTEGER);
+    CREATE TABLE challenge_sessions (
+      id INTEGER PRIMARY KEY,
+      academic_year_id INTEGER NOT NULL,
+      unit_id INTEGER
     );
     CREATE TABLE videos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -253,6 +275,115 @@ test('empty database setup requires the configured passcode and creates one admi
     body: JSON.stringify({ academicYearId: yearResponse.id, unitNumber: 6, name: 'Invalid Unit' }),
   });
   assert.equal(invalidUnitNumber.status, 400);
+
+  const setUnitHidden = await fetch(`${baseUrl}/api/v1/admin/units/${unitResponse.id}/visibility`, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${response.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ isHidden: true }),
+  });
+  assert.equal(setUnitHidden.status, 200);
+  assert.equal(
+    db.prepare('SELECT is_hidden FROM physics_units WHERE id = ?').get(unitResponse.id)?.is_hidden,
+    1
+  );
+  const hiddenOverview = await fetch(`${baseUrl}/api/academics/overview`, {
+    headers: { Authorization: `Bearer ${response.token}` },
+  });
+  assert.equal(hiddenOverview.status, 200);
+  const hiddenOverviewBody = (await hiddenOverview.json()) as {
+    units: Array<{ id: number; isHidden: boolean }>;
+  };
+  assert.equal(hiddenOverviewBody.units.find((unit) => unit.id === unitResponse.id)?.isHidden, true);
+  const facultyUserId = Number(
+    db
+      .prepare(
+        `INSERT INTO users (user_code, name, email, role, password_hash, must_change_password)
+         VALUES ('FAC-UNIT-VIEW', 'Faculty Unit Viewer', 'faculty@example.test', 'faculty', 'test-hash', 0)`
+      )
+      .run().lastInsertRowid
+  );
+  const facultyToken = signAuthToken({
+    id: facultyUserId,
+    role: 'faculty',
+    userCode: 'FAC-UNIT-VIEW',
+  });
+  const facultyOverview = await fetch(`${baseUrl}/api/academics/overview`, {
+    headers: { Authorization: `Bearer ${facultyToken}` },
+  });
+  assert.equal(facultyOverview.status, 200);
+  const facultyOverviewBody = (await facultyOverview.json()) as {
+    units: Array<{ id: number }>;
+  };
+  assert.equal(facultyOverviewBody.units.some((unit) => unit.id === unitResponse.id), false);
+
+  const setUnitVisible = await fetch(`${baseUrl}/api/v1/admin/units/${unitResponse.id}/visibility`, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${response.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ isHidden: false }),
+  });
+  assert.equal(setUnitVisible.status, 200);
+  const visibleOverview = await fetch(`${baseUrl}/api/academics/overview`, {
+    headers: { Authorization: `Bearer ${response.token}` },
+  });
+  assert.equal(visibleOverview.status, 200);
+  const visibleOverviewBody = (await visibleOverview.json()) as {
+    units: Array<{ id: number; isHidden: boolean }>;
+  };
+  assert.equal(visibleOverviewBody.units.find((unit) => unit.id === unitResponse.id)?.isHidden, false);
+  const facultyVisibleOverview = await fetch(`${baseUrl}/api/academics/overview`, {
+    headers: { Authorization: `Bearer ${facultyToken}` },
+  });
+  assert.equal(facultyVisibleOverview.status, 200);
+  const facultyVisibleOverviewBody = (await facultyVisibleOverview.json()) as {
+    units: Array<{ id: number }>;
+  };
+  assert.equal(facultyVisibleOverviewBody.units.some((unit) => unit.id === unitResponse.id), true);
+
+  const createThirdYear = await fetch(`${baseUrl}/api/admin/years`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${response.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ code: 'UG3', name: 'Third Year' }),
+  });
+  assert.equal(createThirdYear.status, 201);
+  const thirdYearResponse = (await createThirdYear.json()) as { id: number };
+  const updateUnit = await fetch(`${baseUrl}/api/admin/units/${unitResponse.id}`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${response.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: 'Updated Unit Name',
+      academicYearId: thirdYearResponse.id,
+      description: '',
+      syllabus: '',
+    }),
+  });
+  assert.equal(updateUnit.status, 200);
+  const updatedUnitRow = db
+    .prepare('SELECT name, academic_year_id FROM physics_units WHERE id = ?')
+    .get(unitResponse.id) as { name: string; academic_year_id: number };
+  assert.equal(updatedUnitRow.name, 'Updated Unit Name');
+  assert.equal(updatedUnitRow.academic_year_id, thirdYearResponse.id);
+
+  const deleteUnit = await fetch(`${baseUrl}/api/admin/units/${unitResponse.id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${response.token}` },
+  });
+  assert.equal(deleteUnit.status, 200);
+  assert.equal(
+    db.prepare('SELECT id FROM physics_units WHERE id = ?').get(unitResponse.id),
+    undefined
+  );
 
   const createVideo = await fetch(`${baseUrl}/api/admin/videos`, {
     method: 'POST',

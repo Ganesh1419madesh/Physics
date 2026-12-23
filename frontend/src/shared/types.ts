@@ -87,6 +87,7 @@ export interface PhysicsUnit {
   description: string;
   syllabus: string;
   learningMaterials: LearningMaterial[];
+  isHidden?: boolean;
   questionCount?: number;
   videoCount?: number;
 }

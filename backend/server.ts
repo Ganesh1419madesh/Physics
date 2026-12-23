@@ -19,14 +19,6 @@ async function startServer() {
   app.use(express.json({ limit: '6mb' }));
   app.use(express.urlencoded({ extended: true }));
 
-  // Support versioned /api/v1/* routes across Web, PWA, Mobile, and Desktop clients
-  app.use((req, _res, next) => {
-    if (req.url === '/api/v1' || req.url.startsWith('/api/v1/')) {
-      req.url = '/api' + req.url.slice('/api/v1'.length);
-    }
-    next();
-  });
-
   const db = getDb();
   const seedDisabledMarker = path.join(process.cwd(), 'backend', 'data', '.seed-disabled');
   if (!fs.existsSync(seedDisabledMarker)) {

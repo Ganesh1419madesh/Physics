@@ -29,6 +29,7 @@ function initSchema(db: DatabaseSync): void {
       email TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('student', 'faculty', 'admin')),
       password_hash TEXT NOT NULL,
+      password_changed_at TEXT NOT NULL DEFAULT (datetime('now')),
       must_change_password INTEGER NOT NULL DEFAULT 1,
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -46,11 +47,12 @@ function initSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS physics_units (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       academic_year_id INTEGER NOT NULL,
-      unit_number INTEGER NOT NULL CHECK (unit_number BETWEEN 1 AND 5),
+      unit_number INTEGER NOT NULL CHECK (unit_number >= 1),
       name TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       syllabus TEXT NOT NULL DEFAULT '',
       learning_materials_json TEXT NOT NULL DEFAULT '[]',
+      is_hidden INTEGER NOT NULL DEFAULT 0,
       UNIQUE (academic_year_id, unit_number),
       FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE CASCADE
     );
@@ -58,6 +60,7 @@ function initSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS student_profiles (
       user_id INTEGER PRIMARY KEY,
       register_number TEXT NOT NULL UNIQUE,
+      department TEXT,
       academic_year_id INTEGER NOT NULL,
       dob_hash TEXT NOT NULL,
       total_points INTEGER NOT NULL DEFAULT 0,
@@ -473,11 +476,75 @@ function initSchema(db: DatabaseSync): void {
   if (!colNames.has('source_platform')) {
     db.exec(`ALTER TABLE challenge_sessions ADD COLUMN source_platform TEXT NOT NULL DEFAULT 'web';`);
   }
+  const studentProfileCols = db.prepare(`PRAGMA table_info(student_profiles)`).all() as Array<{ name: string }>;
+  if (!studentProfileCols.some((column) => column.name === 'department')) {
+    db.exec(`ALTER TABLE student_profiles ADD COLUMN department TEXT;`);
+  }
+  const userCols = db.prepare(`PRAGMA table_info(users)`).all() as Array<{ name: string }>;
+  if (!userCols.some((column) => column.name === 'password_changed_at')) {
+    db.exec(`ALTER TABLE users ADD COLUMN password_changed_at TEXT;`);
+  }
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS users_password_changed_at_insert
+    AFTER INSERT ON users
+    WHEN NEW.password_changed_at IS NULL
+    BEGIN
+      UPDATE users SET password_changed_at = datetime('now') WHERE id = NEW.id;
+    END;
+  `);
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_client_sub
     ON challenge_sessions(user_id, client_submission_id)
     WHERE client_submission_id IS NOT NULL;
   `);
+
+  const physicsUnitsTable = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'physics_units'`)
+    .get() as { sql: string } | undefined;
+  if (physicsUnitsTable?.sql.includes('unit_number BETWEEN 1 AND 5')) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    let transactionStarted = false;
+    try {
+      db.exec('BEGIN IMMEDIATE;');
+      transactionStarted = true;
+      db.exec(`
+        CREATE TABLE physics_units_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          academic_year_id INTEGER NOT NULL,
+          unit_number INTEGER NOT NULL CHECK (unit_number >= 1),
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          syllabus TEXT NOT NULL DEFAULT '',
+          learning_materials_json TEXT NOT NULL DEFAULT '[]',
+          is_hidden INTEGER NOT NULL DEFAULT 0,
+          UNIQUE (academic_year_id, unit_number),
+          FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE CASCADE
+        );
+        INSERT INTO physics_units_new (
+          id, academic_year_id, unit_number, name, description, syllabus, learning_materials_json,
+          is_hidden
+        )
+        SELECT id, academic_year_id, unit_number, name, description, syllabus, learning_materials_json,
+               0
+        FROM physics_units;
+        DROP TABLE physics_units;
+        ALTER TABLE physics_units_new RENAME TO physics_units;
+      `);
+      db.exec('COMMIT;');
+      transactionStarted = false;
+    } catch (error) {
+      if (transactionStarted) {
+        db.exec('ROLLBACK;');
+      }
+      throw error;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+  const physicsUnitCols = db.prepare('PRAGMA table_info(physics_units)').all() as Array<{ name: string }>;
+  if (!physicsUnitCols.some((column) => column.name === 'is_hidden')) {
+    db.exec('ALTER TABLE physics_units ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0;');
+  }
 }
 
 export function writeAuditLog(
