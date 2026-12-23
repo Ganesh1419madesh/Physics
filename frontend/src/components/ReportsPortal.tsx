@@ -11,6 +11,9 @@ import type {
   StudentReportRow,
 } from '../shared/types';
 
+Chart.defaults.font.family = "'Plus Jakarta Sans', sans-serif";
+Chart.defaults.font.size = 12;
+
 interface ReportsPortalProps {
   user: AuthUser;
   years: AcademicYear[];

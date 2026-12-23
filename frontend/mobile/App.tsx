@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Platform } from 'react-native';
+import { ActivityIndicator, Platform, Text, TextInput, View } from 'react-native';
 import Constants from 'expo-constants';
+import {
+  PlusJakartaSans_400Regular,
+  PlusJakartaSans_500Medium,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+  PlusJakartaSans_800ExtraBold,
+  useFonts,
+} from '@expo-google-fonts/plus-jakarta-sans';
 import NetInfo from '@react-native-community/netinfo';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -10,7 +18,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { createPhysicsArenaClient } from '../src/shared/apiClient';
 import type { OfflineChallengeOutboxItem, OfflineLearningPack } from '../src/shared/offlineSync';
-import { evaluateChallengeAnswer, getPointsForStatus } from '../src/shared/physicsRules';
+import { evaluateChallengeAnswer, getTimedAnswerPoints } from '../src/shared/physicsRules';
 import type {
   AuthUser,
   ChallengeAnswerFeedback,
@@ -30,7 +38,34 @@ import { ChallengeScreen } from './src/screens/ChallengeScreen';
 import { DashboardScreen } from './src/screens/DashboardScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 
+const plusJakartaSansDefaultProps = {
+  style: { fontFamily: 'PlusJakartaSans_400Regular' },
+};
+
+(Text as unknown as { defaultProps?: typeof plusJakartaSansDefaultProps }).defaultProps = {
+  ...plusJakartaSansDefaultProps,
+};
+(TextInput as unknown as { defaultProps?: typeof plusJakartaSansDefaultProps }).defaultProps = {
+  ...plusJakartaSansDefaultProps,
+};
+
 export default function App() {
+  const [fontsLoaded] = useFonts({
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+    PlusJakartaSans_800ExtraBold,
+  });
+
+  if (!fontsLoaded) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#050816' }}>
+        <ActivityIndicator color="#67E8F9" />
+      </View>
+    );
+  }
+
   const baseUrl =
     (Constants.expoConfig?.extra?.apiBaseUrl as string | undefined) ??
     'http://localhost:3000';
@@ -161,6 +196,7 @@ export default function App() {
   const handlePreviewAnswer = async (answer: {
     questionId: number;
     selectedAnswer: string;
+    timeSpentSeconds?: number;
   }): Promise<ChallengeAnswerFeedback> => {
     if (!session) throw new Error('Challenge session is no longer active.');
     if (session.isOffline && offlinePack) {
@@ -180,7 +216,11 @@ export default function App() {
         answerStatus,
         correctAnswer: question.correctAnswer,
         explanation: question.explanation,
-        pointsEarned: getPointsForStatus(answerStatus),
+        pointsEarned: getTimedAnswerPoints(
+          answerStatus,
+          answer.timeSpentSeconds ?? session?.timerSeconds ?? 15,
+          session?.timerSeconds ?? 15
+        ),
         formulaLatex: question.formulaLatex,
       };
     }

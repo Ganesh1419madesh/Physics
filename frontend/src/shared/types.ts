@@ -245,6 +245,11 @@ export interface StudentDashboardData {
     currentStreak: number;
     longestStreak: number;
   };
+  categoryStreaks: Array<{
+    category: ChallengeCategory;
+    currentStreak: number;
+    longestStreak: number;
+  }>;
   achievements: Array<{
     id: number;
     code: string;
@@ -319,6 +324,14 @@ export interface StudentDashboardData {
     priority: 'normal' | 'important';
     targetYearName: string;
     createdAt: string;
+  }>;
+  railQuestions: Array<{
+    id: number;
+    subtype: '2_mark' | '5_mark';
+    prompt: string;
+    correctAnswer: string;
+    explanation: string;
+    unitName: string;
   }>;
 }
 

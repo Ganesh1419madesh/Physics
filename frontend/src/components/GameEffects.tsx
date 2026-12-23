@@ -9,18 +9,22 @@ type AnswerFeedbackKind = Extract<SoundKind, 'correct' | 'wrong'>;
 
 let gameAudioContext: AudioContext | null = null;
 let activeOscillators: OscillatorNode[] = [];
+let activeGainNodes: GainNode[] = [];
 
 const SOUND_PREFERENCE_KEY = 'physics_arena_game_sound';
 const VIBRATION_PREFERENCE_KEY = 'physics_arena_game_vibration';
+const MASTER_VOLUME_PREFERENCE_KEY = 'physics_arena_game_volume';
 
 export interface GameFeedbackPreferences {
   soundEnabled: boolean;
   vibrationEnabled: boolean;
+  masterVolume: number;
 }
 
 let inMemoryPreferences: GameFeedbackPreferences = {
   soundEnabled: true,
   vibrationEnabled: true,
+  masterVolume: 70,
 };
 
 export function getGameFeedbackPreferences(): GameFeedbackPreferences {
@@ -28,6 +32,10 @@ export function getGameFeedbackPreferences(): GameFeedbackPreferences {
     inMemoryPreferences = {
       soundEnabled: localStorage.getItem(SOUND_PREFERENCE_KEY) !== 'off',
       vibrationEnabled: localStorage.getItem(VIBRATION_PREFERENCE_KEY) !== 'off',
+      masterVolume: (() => {
+        const stored = Number(localStorage.getItem(MASTER_VOLUME_PREFERENCE_KEY));
+        return Number.isFinite(stored) && stored >= 0 && stored <= 100 ? stored : 70;
+      })(),
     };
     return inMemoryPreferences;
   } catch {
@@ -40,47 +48,110 @@ export function saveGameFeedbackPreferences(preferences: GameFeedbackPreferences
   try {
     localStorage.setItem(SOUND_PREFERENCE_KEY, preferences.soundEnabled ? 'on' : 'off');
     localStorage.setItem(VIBRATION_PREFERENCE_KEY, preferences.vibrationEnabled ? 'on' : 'off');
+    localStorage.setItem(MASTER_VOLUME_PREFERENCE_KEY, String(preferences.masterVolume));
   } catch {
     return;
   }
 }
 
-function getAudioContext(): AudioContext | null {
-  if (typeof window === 'undefined' || !window.AudioContext) return null;
-  try {
-    gameAudioContext ??= new window.AudioContext();
-  } catch {
+export function initializeAudio(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioContextConstructor =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioContextConstructor) {
+    if (import.meta.env.DEV) console.warn('[Audio] Web Audio API is unavailable.');
     return null;
+  }
+
+  try {
+    gameAudioContext ??= new AudioContextConstructor();
+  } catch (error) {
+    if (import.meta.env.DEV) console.warn('[Audio] Initialization failed.', error);
+    return null;
+  }
+
+  if (import.meta.env.DEV) {
+    console.debug('[Audio] Initialized.', { state: gameAudioContext.state });
   }
   return gameAudioContext;
 }
 
-export function unlockGameAudio(): void {
-  const context = getAudioContext();
-  if (context?.state === 'suspended') {
-    void context.resume().catch(() => undefined);
+export async function unlockGameAudio(): Promise<boolean> {
+  const context = initializeAudio();
+  if (!context) return false;
+  try {
+    if (context.state === 'suspended') {
+      await context.resume();
+    }
+    if (import.meta.env.DEV) {
+      console.debug('[Audio] Context ready.', { state: context.state });
+    }
+    return context.state === 'running';
+  } catch (error) {
+    if (import.meta.env.DEV) console.warn('[Audio] Resume failed.', error);
+    return false;
   }
 }
 
-export function playGameSound(kind: SoundKind, preview = false): void {
-  if ((!preview && !getGameFeedbackPreferences().soundEnabled) || document.visibilityState === 'hidden') return;
-  const context = getAudioContext();
-  if (!context) return;
-  if (context.state === 'suspended') void context.resume().catch(() => undefined);
-
+export function stopAllSounds(): void {
   activeOscillators.forEach((oscillator) => {
     try {
       oscillator.stop();
-      oscillator.disconnect();
     } catch {
       // The oscillator may already have stopped.
     }
   });
   activeOscillators = [];
+  activeGainNodes.forEach((gain) => {
+    try {
+      gain.disconnect();
+    } catch {
+      // The gain node may already be disconnected.
+    }
+  });
+  activeGainNodes = [];
+}
 
+export function setSoundEnabled(enabled: boolean): void {
+  const next = { ...getGameFeedbackPreferences(), soundEnabled: enabled };
+  saveGameFeedbackPreferences(next);
+  if (!enabled) stopAllSounds();
+}
+
+export async function playCorrectSound(preview = false): Promise<boolean> {
+  return playGameSound('correct', preview);
+}
+
+export async function playWrongSound(preview = false): Promise<boolean> {
+  return playGameSound('wrong', preview);
+}
+
+export async function testAudio(): Promise<boolean> {
+  return playCorrectSound(true);
+}
+
+export async function playGameSound(kind: SoundKind, preview = false): Promise<boolean> {
+  const preferences = getGameFeedbackPreferences();
+  if (!preview && !preferences.soundEnabled) return false;
+  if (preview && !preferences.soundEnabled) return false;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+
+  const context = initializeAudio();
+  if (!context) return false;
+  if (context.state !== 'running') {
+    const resumed = await unlockGameAudio();
+    if (!resumed) return false;
+  }
+
+  stopAllSounds();
+  const masterGain = preferences.masterVolume / 100;
   const notes =
     kind === 'wrong'
-      ? [{ frequency: 185, duration: 0.29, delay: 0 }]
+      ? [
+          { frequency: 260, duration: 0.18, delay: 0 },
+          { frequency: 185, duration: 0.23, delay: 0.16 },
+        ]
       : kind === 'victory'
       ? [
           { frequency: 523, duration: 0.18, delay: 0 },
@@ -89,10 +160,13 @@ export function playGameSound(kind: SoundKind, preview = false): void {
           { frequency: 1047, duration: 0.26, delay: 0.39 },
         ]
       : [
-          { frequency: 587, duration: 0.2, delay: 0 },
-          { frequency: 784, duration: 0.24, delay: 0.16 },
+          { frequency: 587, duration: 0.19, delay: 0 },
+          { frequency: 784, duration: 0.21, delay: 0.17 },
         ];
+
+  if (import.meta.env.DEV) console.debug('[Audio] Playback request.', { kind, state: context.state });
   const now = context.currentTime;
+  let scheduled = false;
   notes.forEach(({ frequency, duration, delay }) => {
     try {
       const oscillator = context.createOscillator();
@@ -101,22 +175,29 @@ export function playGameSound(kind: SoundKind, preview = false): void {
       oscillator.type = kind === 'wrong' ? 'triangle' : 'sine';
       oscillator.frequency.setValueAtTime(frequency, start);
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(kind === 'wrong' ? 0.055 : 0.085, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(
+        Math.max(0.0001, (kind === 'wrong' ? 0.06 : 0.09) * masterGain),
+        start + 0.025
+      );
       gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
       oscillator.connect(gain);
       gain.connect(context.destination);
       oscillator.start(start);
       oscillator.stop(start + duration + 0.01);
       activeOscillators.push(oscillator);
+      activeGainNodes.push(gain);
       oscillator.addEventListener('ended', () => {
         activeOscillators = activeOscillators.filter((active) => active !== oscillator);
+        activeGainNodes = activeGainNodes.filter((active) => active !== gain);
         oscillator.disconnect();
         gain.disconnect();
       }, { once: true });
-    } catch {
-      return;
+      scheduled = true;
+    } catch (error) {
+      if (import.meta.env.DEV) console.warn('[Audio] Playback error.', error);
     }
   });
+  return scheduled;
 }
 
 export function vibrateForGameFeedback(kind: AnswerFeedbackKind): boolean {
@@ -130,7 +211,7 @@ export function vibrateForGameFeedback(kind: AnswerFeedbackKind): boolean {
 }
 
 export function playAnswerFeedback(kind: AnswerFeedbackKind): void {
-  playGameSound(kind);
+  void playGameSound(kind);
   vibrateForGameFeedback(kind);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('physics-arena:answer-feedback', { detail: { kind } }));
@@ -176,11 +257,17 @@ export function GameFeedbackSettings() {
   const [preferences, setPreferences] = useState(getGameFeedbackPreferences);
   const [vibrationAvailable, setVibrationAvailable] = useState<boolean | null>(null);
 
-  const updatePreference = (key: keyof GameFeedbackPreferences) => {
+  const updatePreference = (key: 'soundEnabled' | 'vibrationEnabled') => {
     const next = { ...preferences, [key]: !preferences[key] };
     setPreferences(next);
     saveGameFeedbackPreferences(next);
-    if (key === 'soundEnabled' && next.soundEnabled) unlockGameAudio();
+    if (key === 'soundEnabled' && next.soundEnabled) void unlockGameAudio();
+  };
+
+  const updateMasterVolume = (masterVolume: number) => {
+    const next = { ...preferences, masterVolume };
+    setPreferences(next);
+    saveGameFeedbackPreferences(next);
   };
 
   const testVibration = () => {
@@ -214,6 +301,18 @@ export function GameFeedbackSettings() {
             </button>
           ))}
         </div>
+        <label className="flex items-center gap-3 text-xs font-semibold">
+          <span className="w-24">Master volume</span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={preferences.masterVolume}
+            onChange={(event) => updateMasterVolume(Number(event.target.value))}
+            className="w-full max-w-xs accent-cyan-500"
+          />
+          <span className="w-10 text-right font-mono">{preferences.masterVolume}%</span>
+        </label>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => playGameSound('correct', true)} className="arena-button-secondary px-3 py-2 text-xs">
             Test correct sound
@@ -225,6 +324,9 @@ export function GameFeedbackSettings() {
             Test vibration
           </button>
         </div>
+        <p role="status" className="text-xs font-medium text-cyan-600 dark:text-cyan-400">
+          {preferences.soundEnabled ? 'Sound enabled' : 'Sound disabled'}
+        </p>
         {vibrationAvailable === false && (
           <p role="status" className="text-xs text-slate-500">
             Vibration is unavailable or disabled on this device.

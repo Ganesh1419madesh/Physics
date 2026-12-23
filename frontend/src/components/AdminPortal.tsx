@@ -190,7 +190,19 @@ export function AdminPortal({
     minTimerSeconds: number;
     maxTimerSeconds: number;
     defaultTimerSeconds: number;
-  }>({ minTimerSeconds: 10, maxTimerSeconds: 50, defaultTimerSeconds: 15 });
+    warningSeconds: number;
+    maxScore: number;
+    baseMaxScore: number;
+    finalSecondBonus: number;
+  }>({
+    minTimerSeconds: 10,
+    maxTimerSeconds: 50,
+    defaultTimerSeconds: 15,
+    warningSeconds: 5,
+    maxScore: 1000,
+    baseMaxScore: 950,
+    finalSecondBonus: 50,
+  });
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
 
   const loadModuleData = (mod: AdminModuleId, preserveNotice = false) => {
@@ -576,7 +588,7 @@ export function AdminPortal({
     unitVisibilityOverrides[unit.id] ?? Boolean(unit.isHidden);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="arena-admin max-w-7xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* 20-Module Admin Sidebar */}
       <aside className="lg:col-span-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-3 space-y-1">
         <div className="px-3 py-2 flex items-center justify-between border-b border-slate-100 dark:border-slate-800 mb-2">
@@ -1610,8 +1622,8 @@ export function AdminPortal({
                   body: JSON.stringify({
                     ...settingsData,
                     allowedCounts: [10, 15, 20, 25, 50],
-                    correctPoints: 50,
-                    wrongPoints: 10,
+                    correctPoints: 1000,
+                    wrongPoints: 0,
                     unansweredPoints: 0,
                     timezone: 'Asia/Kolkata',
                   }),
@@ -1658,6 +1670,30 @@ export function AdminPortal({
                   }
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono"
                 />
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">Warning Time (sec)</label>
+                <input type="number" min={1} max={30} value={settingsData.warningSeconds}
+                  onChange={(e) => setSettingsData((s) => ({ ...s, warningSeconds: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900" />
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">Maximum Score</label>
+                <input type="number" min={1} value={settingsData.maxScore}
+                  onChange={(e) => setSettingsData((s) => ({ ...s, maxScore: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900" />
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">Base Maximum (950 default)</label>
+                <input type="number" min={0} value={settingsData.baseMaxScore}
+                  onChange={(e) => setSettingsData((s) => ({ ...s, baseMaxScore: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900" />
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">Final-Second Bonus</label>
+                <input type="number" min={0} value={settingsData.finalSecondBonus}
+                  onChange={(e) => setSettingsData((s) => ({ ...s, finalSecondBonus: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900" />
               </div>
               <button
                 type="submit"

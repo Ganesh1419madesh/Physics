@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import { Eye, EyeOff, Loader2, Lock, User } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Lock, Moon, Sun, User } from 'lucide-react';
 import { apiRequest, setAuthToken } from '../api/client';
 import type { AuthUser } from '../shared/types';
 import {
@@ -13,7 +13,11 @@ interface LoginViewProps {
   onAuthenticated: (user: AuthUser) => void;
 }
 
-export function LoginView({ onAuthenticated }: LoginViewProps) {
+export function LoginView({
+  onAuthenticated,
+  theme = 'dark',
+  onToggleTheme,
+}: LoginViewProps) {
   const [userCode, setUserCode] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -186,23 +190,35 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
   const isCardActive = cardHovered || focusedField !== null;
 
   return (
-    <div className="relative min-h-dvh w-full overflow-hidden bg-[#02050D] text-slate-100 flex items-center justify-center px-4 py-8">
+    <div className={`${theme === 'dark' ? 'dark' : 'theme-light'} arena-login relative min-h-dvh w-full overflow-hidden bg-[#09090F] text-slate-100 flex items-center justify-center px-4 py-8`}>
       <PhysicsLoginBackground
         cardHovered={cardHovered}
         cardFocused={focusedField !== null}
         burstEvent={burstEvent}
       />
 
-      <main className="relative z-10 w-full max-w-[420px]">
+      {onToggleTheme && (
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          className="absolute right-4 top-4 z-20 inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 text-xs font-semibold text-slate-200 backdrop-blur-md transition hover:border-cyan-400/40 hover:text-white"
+          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+        >
+          {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+        </button>
+      )}
+
+      <main className="arena-page-enter relative z-10 grid w-full place-items-center pt-12 lg:max-w-6xl lg:pt-0">
         <section
           aria-label="PHYSICS ARENA Login"
           onMouseEnter={() => setCardHovered(true)}
           onMouseLeave={() => setCardHovered(false)}
           onMouseMove={handleCardMouseMove}
-          className={`relative rounded-2xl border backdrop-blur-md transition-all duration-300 overflow-hidden ${
+          className={`relative w-[90%] max-w-[450px] rounded-[20px] border backdrop-blur-md transition-all duration-300 overflow-hidden sm:w-[85%] lg:w-[450px] ${
             isCardActive
-              ? 'border-cyan-400/50 bg-[#071126]/82 shadow-[0_0_55px_rgba(34,211,238,0.2),0_20px_50px_rgba(2,6,23,0.85)]'
-              : 'border-cyan-400/20 bg-[#060E21]/78 shadow-[0_0_32px_rgba(37,99,235,0.14),0_20px_45px_rgba(2,6,23,0.8)]'
+              ? 'border-cyan-400/50 bg-[#171421]/92 shadow-[0_0_55px_rgba(0,229,255,0.16),0_20px_50px_rgba(9,9,15,0.95)]'
+              : 'border-violet-500/25 bg-[#171421]/88 shadow-[0_0_32px_rgba(151,71,255,0.14),0_20px_45px_rgba(9,9,15,0.9)]'
           }`}
         >
           {/* Reactive holographic surface glow following pointer */}
@@ -221,7 +237,7 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
             className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/70 to-transparent"
           />
 
-          <div className="relative p-7 sm:p-9">
+          <div className="relative p-6 sm:p-8 lg:flex lg:min-h-[390px] lg:flex-col lg:justify-center lg:p-[38px]">
             {pendingUser ? (
               <div className="space-y-6">
                 <h1 className="font-display text-center text-2xl sm:text-[1.75rem] font-bold tracking-[0.14em] text-white drop-shadow-[0_0_16px_rgba(34,211,238,0.35)]">
@@ -383,9 +399,9 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
                 )}
               </form>
             ) : (
-              <form onSubmit={handleLoginSubmit} noValidate className="space-y-6">
+              <form onSubmit={handleLoginSubmit} noValidate className="space-y-7">
                 <h1
-                  className="font-display text-center text-2xl sm:text-[1.85rem] font-bold tracking-[0.15em] text-white"
+                  className="font-display mb-7 text-center text-[30px] font-extrabold tracking-[3px] text-white"
                   style={{
                     textShadow:
                       '0 0 22px rgba(34, 211, 238, 0.42), 0 0 8px rgba(59, 130, 246, 0.35)',
@@ -403,18 +419,18 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
                   </div>
                 )}
 
-                <div className="space-y-4">
+                <div className="space-y-5">
                   <div>
                     <label
                       htmlFor="login-user-code"
-                      className="block text-xs font-medium tracking-wide text-slate-300 mb-1.5"
+                      className="mb-2 block text-xs font-medium tracking-wide text-slate-300"
                     >
                       User ID
                     </label>
                     <div className="relative">
                       <User
                         aria-hidden="true"
-                        className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 transition-colors duration-200 ${
+                        className={`absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 transition-colors duration-200 ${
                           focusedField === 'user' ? 'text-cyan-300' : 'text-slate-400'
                         }`}
                       />
@@ -428,7 +444,7 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
                         onBlur={() => setFocusedField((prev) => (prev === 'user' ? null : prev))}
                         onChange={(e) => setUserCode(e.target.value.toUpperCase())}
                         placeholder="Enter User ID"
-                        className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/85 focus:ring-2 focus:ring-cyan-400/35 focus:shadow-[0_0_24px_rgba(34,211,238,0.24)] transition-all duration-200"
+                        className="h-12 w-full rounded-xl border border-slate-700/80 bg-[#040916]/85 pl-12 pr-4 text-[15px] text-white placeholder:text-slate-500 placeholder:font-sans focus:outline-none focus:border-cyan-400/85 focus:ring-2 focus:ring-cyan-400/35 focus:shadow-[0_0_24px_rgba(34,211,238,0.24)] transition-all duration-200"
                       />
                     </div>
                   </div>
@@ -436,14 +452,14 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
                   <div>
                     <label
                       htmlFor="login-password"
-                      className="block text-xs font-medium tracking-wide text-slate-300 mb-1.5"
+                      className="mb-2 block text-xs font-medium tracking-wide text-slate-300"
                     >
                       Password
                     </label>
                     <div className="relative">
                       <Lock
                         aria-hidden="true"
-                        className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 transition-colors duration-200 ${
+                        className={`absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 transition-colors duration-200 ${
                           focusedField === 'password' ? 'text-cyan-300' : 'text-slate-400'
                         }`}
                       />
@@ -459,13 +475,13 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
                         }
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Enter Password"
-                        className="w-full h-11 pl-10 pr-11 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/85 focus:ring-2 focus:ring-cyan-400/35 focus:shadow-[0_0_24px_rgba(34,211,238,0.24)] transition-all duration-200"
+                        className="h-12 w-full rounded-xl border border-slate-700/80 bg-[#040916]/85 pl-12 pr-12 text-[15px] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/85 focus:ring-2 focus:ring-cyan-400/35 focus:shadow-[0_0_24px_rgba(34,211,238,0.24)] transition-all duration-200"
                       />
                       <button
                         type="button"
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
                         onClick={() => setShowPassword((v) => !v)}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-lg text-slate-400 hover:text-cyan-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50 transition-colors cursor-pointer"
+                        className="absolute right-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:text-cyan-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50 transition-colors cursor-pointer"
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -478,7 +494,7 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
                   type="submit"
                   disabled={loading}
                   onClick={(e) => triggerLoginEnergyEffect(e.clientX, e.clientY)}
-                  className="physics-btn-electric relative w-full h-11 rounded-xl bg-gradient-to-r from-blue-600 via-cyan-500 to-indigo-600 text-white font-semibold text-sm tracking-wider shadow-[0_0_22px_rgba(34,211,238,0.28)] hover:shadow-[0_0_34px_rgba(34,211,238,0.52)] hover:brightness-110 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 transition-all duration-200 disabled:opacity-75 overflow-hidden cursor-pointer flex items-center justify-center gap-2"
+                  className="physics-btn-electric relative flex h-[54px] w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-gradient-to-r from-blue-600 via-cyan-500 to-indigo-600 text-[17px] font-bold tracking-wider text-white shadow-[0_0_22px_rgba(34,211,238,0.28)] hover:-translate-y-0.5 hover:shadow-[0_0_34px_rgba(34,211,238,0.52)] hover:brightness-110 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 transition-all duration-200 disabled:opacity-75 cursor-pointer"
                 >
                   {buttonRipple && (
                     <span

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
-import { Calculator, ChevronLeft, ChevronRight, Clock, HelpCircle, Send } from 'lucide-react';
+import { Calculator, ChevronLeft, Clock, HelpCircle, Send } from 'lucide-react';
 import {
   CorrectAnswerAnimation,
   GameSoundToggle,
@@ -21,6 +21,7 @@ interface ChallengeArenaProps {
     questionId: number;
     selectedAnswer: string;
     selectedUnit?: string;
+    timeSpentSeconds?: number;
   }) => Promise<ChallengeAnswerFeedback>;
   onSubmit: (
     answers: Array<{
@@ -71,6 +72,7 @@ export function ChallengeArena({
   const [timeLeft, setTimeLeft] = useState(session.timerSeconds);
   const [timeoutQuestionId, setTimeoutQuestionId] = useState<number | null>(null);
   const [feedbackAnimationQuestionId, setFeedbackAnimationQuestionId] = useState<number | null>(null);
+  const [answerStreak, setAnswerStreak] = useState(0);
   const [showHint, setShowHint] = useState(false);
   const [showCalc, setShowCalc] = useState(false);
   const [calcExpr, setCalcExpr] = useState('');
@@ -82,6 +84,7 @@ export function ChallengeArena({
   const [draggedRightItem, setDraggedRightItem] = useState<string | null>(null);
 
   const particleLayerRef = useRef<HTMLDivElement | null>(null);
+  const advanceTimerRef = useRef<number | null>(null);
   const pendingQuestionIdsRef = useRef(new Set<number>());
   const checkedQuestionIdsRef = useRef(new Set<number>());
   const currentQuestionIdRef = useRef<number | null>(null);
@@ -98,6 +101,18 @@ export function ChallengeArena({
     setTimeoutQuestionId(null);
     setFeedbackAnimationQuestionId(null);
   }, [currentIdx, session.timerSeconds]);
+
+  useEffect(() => {
+    setAnswerStreak(0);
+  }, [session.sessionId]);
+
+  useEffect(() => {
+    return () => {
+      if (advanceTimerRef.current !== null) {
+        window.clearTimeout(advanceTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (submitting || checkingByQuestion[question.id] || feedbackByQuestion[question.id]) return;
@@ -123,6 +138,7 @@ export function ChallengeArena({
   useEffect(() => {
     if (timeLeft !== 0 || !question || feedbackByQuestion[question.id]) return;
     setTimeoutQuestionId(question.id);
+    setAnswerStreak(0);
     if (currentIdx < session.questions.length - 1) {
       const advance = window.setTimeout(() => {
         setCurrentIdx((idx) => Math.min(idx + 1, session.questions.length - 1));
@@ -203,17 +219,12 @@ export function ChallengeArena({
         reportSecurityEvent('CHALLENGE_TAB_SWITCH', 'Leaving or switching the challenge tab was recorded.');
       }
     };
-    const handleWindowBlur = () => {
-      reportSecurityEvent('CHALLENGE_WINDOW_SWITCH', 'Leaving the challenge window was recorded.');
-    };
-
     document.addEventListener('copy', preventCopy);
     document.addEventListener('cut', preventCopy);
     document.addEventListener('paste', preventCopy);
     document.addEventListener('contextmenu', preventContextMenu);
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('blur', handleWindowBlur);
 
     return () => {
       document.removeEventListener('copy', preventCopy);
@@ -222,7 +233,6 @@ export function ChallengeArena({
       document.removeEventListener('contextmenu', preventContextMenu);
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('blur', handleWindowBlur);
     };
   }, [session.sessionId, submitting]);
 
@@ -252,7 +262,7 @@ export function ChallengeArena({
   };
 
   const setQuestionAnswer = (value: string, unit?: string) => {
-    const spent = Math.max(1, session.timerSeconds - timeLeft);
+    const spent = Math.max(0, session.timerSeconds - timeLeft);
     setAnswers((prev) => ({
       ...prev,
       [question.id]: {
@@ -286,7 +296,7 @@ export function ChallengeArena({
       }
     }
 
-    const spent = Math.max(1, session.timerSeconds - timeLeft);
+    const spent = Math.max(0, session.timerSeconds - timeLeft);
     pendingQuestionIdsRef.current.add(questionId);
     setCheckingByQuestion((prev) => ({ ...prev, [questionId]: true }));
     setAnswerError('');
@@ -298,6 +308,7 @@ export function ChallengeArena({
         questionId,
         selectedAnswer: answer,
         selectedUnit: unit,
+        timeSpentSeconds: spent,
       });
       checkedQuestionIdsRef.current.add(questionId);
       setAnswers((prev) => ({
@@ -309,6 +320,16 @@ export function ChallengeArena({
         setFeedbackAnimationQuestionId(questionId);
       }
       playAnswerFeedback(feedback.answerStatus);
+      setAnswerStreak((streak) => feedback.answerStatus === 'correct' ? streak + 1 : 0);
+      if (advanceTimerRef.current !== null) {
+        window.clearTimeout(advanceTimerRef.current);
+      }
+      if (currentQuestionIdRef.current === questionId && currentIdx < session.questions.length - 1) {
+        advanceTimerRef.current = window.setTimeout(
+          () => setCurrentIdx((idx) => Math.min(idx + 1, session.questions.length - 1)),
+          feedback.answerStatus === 'wrong' ? 3000 : 1000,
+        );
+      }
     } catch (error) {
       setAnswerError(error instanceof Error ? error.message : 'Unable to check this answer.');
     } finally {
@@ -417,6 +438,10 @@ export function ChallengeArena({
               <span>Points checked</span>
               <strong>+{checkedPoints}</strong>
             </div>
+              <div className="arena-points-chip">
+                <span>Answer streak</span>
+                <strong>{answerStreak}🔥</strong>
+              </div>
             <GameSoundToggle />
             <div
               className={`arena-timer inline-flex items-center gap-1.5 font-mono text-base font-bold tabular-nums ${
@@ -496,7 +521,11 @@ export function ChallengeArena({
                 currentFeedback?.answerStatus === 'wrong' && isSelected;
               const letter = String.fromCharCode(65 + idx);
               return (
-                <div key={`${question.id}-opt-${idx}`} className="min-w-0 space-y-2">
+                <div
+                  key={`${question.id}-opt-${idx}`}
+                  className={`min-w-0 space-y-2 arena-option-reveal-${idx % 4}`}
+                  style={{ animationDelay: `${idx * 120}ms` }}
+                >
                   <button
                     type="button"
                     aria-pressed={isSelected}
@@ -825,21 +854,20 @@ export function ChallengeArena({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={currentIdx === 0}
-              onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+              disabled={currentIdx === 0 || isAnswerLocked}
+              onClick={() => {
+                if (advanceTimerRef.current !== null) {
+                  window.clearTimeout(advanceTimerRef.current);
+                }
+                advanceTimerRef.current = window.setTimeout(() => {
+                  setCurrentIdx((i) => Math.min(session.questions.length - 1, i + 1));
+                  advanceTimerRef.current = null;
+                }, 2000);
+              }}
               className="arena-button-secondary inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold disabled:opacity-40"
             >
               <ChevronLeft className="w-4 h-4" />
               <span>Previous</span>
-            </button>
-            <button
-              type="button"
-              disabled={currentIdx === session.questions.length - 1}
-              onClick={() => setCurrentIdx((i) => Math.min(session.questions.length - 1, i + 1))}
-              className="arena-button-secondary inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold disabled:opacity-40"
-            >
-              <span>Next</span>
-              <ChevronRight className="w-4 h-4" />
             </button>
           </div>
 

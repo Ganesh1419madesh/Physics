@@ -5,7 +5,7 @@ import { ChallengeArena } from './components/ChallengeArena';
 import { ChallengeConfigurator } from './components/ChallengeConfigurator';
 import { ChallengeResults } from './components/ChallengeResults';
 import { FacultyPortal } from './components/FacultyPortal';
-import { GameFeedbackOverlay } from './components/GameEffects';
+import { GameFeedbackOverlay, unlockGameAudio } from './components/GameEffects';
 import { LeaderboardView } from './components/LeaderboardView';
 import { LoginView } from './components/LoginView';
 import { OfflineIndicator } from './components/PWAInstallButton';
@@ -25,7 +25,7 @@ import {
   type OfflineChallengeOutboxItem,
   type OfflineLearningPack,
 } from './shared/offlineSync';
-import { evaluateChallengeAnswer, getPointsForStatus } from './shared/physicsRules';
+import { evaluateChallengeAnswer, getTimedAnswerPoints } from './shared/physicsRules';
 import type {
   AcademicYear,
   AuthUser,
@@ -76,6 +76,7 @@ export default function App() {
   }>();
 
   const [dashboardData, setDashboardData] = useState<StudentDashboardData | null>(null);
+  const [dashboardError, setDashboardError] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<ChallengeCategory>('physics_quiz');
   const [selectedSimId, setSelectedSimId] = useState<string | undefined>(undefined);
 
@@ -90,23 +91,28 @@ export default function App() {
   const [offlineBusy, setOfflineBusy] = useState(false);
 
   const loadAcademicsAndDashboard = useCallback(async (authUser: AuthUser) => {
-    const acad = await apiRequest<{
-      years: AcademicYear[];
-      units: PhysicsUnit[];
-      settings: {
-        allowedCounts: number[];
-        minTimerSeconds: number;
-        maxTimerSeconds: number;
-        defaultTimerSeconds: number;
-      };
-    }>('/api/academics/overview');
-    setYears(acad.years);
-    setUnits(acad.units);
-    setChallengeSettings(acad.settings);
+    setDashboardError('');
+    try {
+      const acad = await apiRequest<{
+        years: AcademicYear[];
+        units: PhysicsUnit[];
+        settings: {
+          allowedCounts: number[];
+          minTimerSeconds: number;
+          maxTimerSeconds: number;
+          defaultTimerSeconds: number;
+        };
+      }>('/api/academics/overview');
+      setYears(acad.years);
+      setUnits(acad.units);
+      setChallengeSettings(acad.settings);
 
-    if (authUser.role === 'student') {
-      const dash = await apiRequest<StudentDashboardData>('/api/student/dashboard');
-      setDashboardData(dash);
+      if (authUser.role === 'student') {
+        const dash = await apiRequest<StudentDashboardData>('/api/student/dashboard');
+        setDashboardData(dash);
+      }
+    } catch (error) {
+      setDashboardError(error instanceof Error ? error.message : 'Unable to load the student dashboard.');
     }
   }, []);
 
@@ -141,6 +147,18 @@ export default function App() {
       void handleSyncOfflineOutbox();
     }
   }, [user, isOnline, offlineOutbox.length, handleSyncOfflineOutbox]);
+
+  useEffect(() => {
+    const unlock = () => {
+      void unlockGameAudio();
+    };
+    document.addEventListener('pointerdown', unlock, { once: true });
+    document.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      document.removeEventListener('pointerdown', unlock);
+      document.removeEventListener('keydown', unlock);
+    };
+  }, []);
 
   const handleDownloadOfflinePack = async () => {
     if (!user || !isOnline) return;
@@ -247,6 +265,7 @@ export default function App() {
     questionId: number;
     selectedAnswer: string;
     selectedUnit?: string;
+    timeSpentSeconds?: number;
   }): Promise<ChallengeAnswerFeedback> => {
     if (!activeSession) throw new Error('Challenge session is no longer active.');
 
@@ -273,7 +292,11 @@ export default function App() {
             ? `${question.correctAnswer} ${question.expectedUnit}`
             : question.correctAnswer,
         explanation: question.explanation,
-        pointsEarned: getPointsForStatus(answerStatus),
+        pointsEarned: getTimedAnswerPoints(
+          answerStatus,
+          answer.timeSpentSeconds ?? activeSession.timerSeconds,
+          activeSession.timerSeconds
+        ),
         formulaLatex: question.formulaLatex,
       };
     }
@@ -347,19 +370,32 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen scientific-grid bg-slate-50 dark:bg-[#060B18] text-slate-900 dark:text-slate-100 flex flex-col">
+    <div className={`${theme === 'dark' ? 'dark' : 'theme-light'} min-h-screen scientific-grid bg-[#09090F] text-slate-100 flex flex-col`}>
       <TopNav
         user={user}
         activeSection={section}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        announcements={dashboardData?.announcements}
         onNavigate={(next) => {
           setActiveSession(null);
           setChallengeResult(null);
           setSection(next);
         }}
+        onSelectCategory={(category) => {
+          setSelectedCategory(category);
+          setChallengeError('');
+          setActiveSession(null);
+          setChallengeResult(null);
+          setSection('configure');
+        }}
         onSignOut={handleSignOut}
       />
 
-      <main className="flex-1">
+      <main
+        key={activeSession ? 'challenge' : challengeResult ? 'results' : section}
+        className={`arena-page-enter flex-1 ${user.role === 'student' ? 'pt-16 lg:pl-[var(--student-sidebar-width,232px)]' : ''}`}
+      >
         {activeSession ? (
           <ChallengeArena
             session={activeSession}
@@ -407,8 +443,23 @@ export default function App() {
               onSyncOfflineNow={handleSyncOfflineOutbox}
             />
           ) : (
-            <div className="max-w-7xl mx-auto px-6 py-12 text-sm text-slate-500">
-              Loading Student Dashboard...
+            <div className="mx-auto max-w-7xl px-6 py-12">
+              {dashboardError ? (
+                <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/[0.08] p-6 text-sm text-red-300">
+                  <div className="font-black">Dashboard unavailable</div>
+                  <p className="mt-2 text-red-200/70">{dashboardError}</p>
+                  <button type="button" onClick={() => void loadAcademicsAndDashboard(user)} className="mt-4 rounded-lg bg-violet-600 px-4 py-2 text-xs font-bold text-white">
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-4" aria-label="Loading student dashboard">
+                  <div className="h-36 animate-pulse rounded-[24px] bg-white/[0.04]" />
+                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    {[0, 1, 2, 3].map((item) => <div key={item} className="h-24 animate-pulse rounded-[20px] bg-white/[0.04]" />)}
+                  </div>
+                </div>
+              )}
             </div>
           )
         ) : section === 'configure' ? (
