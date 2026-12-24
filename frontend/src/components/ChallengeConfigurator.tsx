@@ -93,34 +93,10 @@ export function ChallengeConfigurator({
             </div>
           )}
 
-          {/* 1. Challenge Type */}
+          {/* 1. Academic Year */}
           <div className="space-y-2">
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              1. Challenge Category
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {(Object.keys(CHALLENGE_CATEGORY_LABELS) as ChallengeCategory[]).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  aria-pressed={category === cat}
-                  onClick={() => setCategory(cat)}
-                  className={`arena-choice-button px-3 py-2.5 rounded-lg text-xs font-semibold border text-left transition-colors ${
-                    category === cat
-                      ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
-                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-400'
-                  }`}
-                >
-                  {CHALLENGE_CATEGORY_LABELS[cat]}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* 2. Academic Year */}
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              2. Academic Year
+              1. Academic Year
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {years.map((y) => (
@@ -143,10 +119,10 @@ export function ChallengeConfigurator({
             </div>
           </div>
 
-          {/* 3. Physics Unit */}
+          {/* 2. Physics Unit */}
           <div className="space-y-2">
             <label htmlFor="unit-select" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              3. Physics Unit ({selectedYear?.name})
+              2. Physics Unit ({selectedYear?.name})
             </label>
             <select
               id="unit-select"
@@ -161,6 +137,30 @@ export function ChallengeConfigurator({
                 </option>
               ))}
             </select>
+          </div>
+
+          {/* 3. Challenge Category */}
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              3. Challenge Category
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {(Object.keys(CHALLENGE_CATEGORY_LABELS) as ChallengeCategory[]).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  aria-pressed={category === cat}
+                  onClick={() => setCategory(cat)}
+                  className={`arena-choice-button px-3 py-2.5 rounded-lg text-xs font-semibold border text-left transition-colors ${
+                    category === cat
+                      ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-400'
+                  }`}
+                >
+                  {CHALLENGE_CATEGORY_LABELS[cat]}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* 4. Difficulty & 5. Question Count */}
@@ -244,10 +244,6 @@ export function ChallengeConfigurator({
 
           <dl className="space-y-3 text-sm">
             <div className="flex justify-between gap-2">
-              <dt className="text-slate-500 dark:text-slate-400">Category</dt>
-              <dd className="font-semibold text-right">{CHALLENGE_CATEGORY_LABELS[category]}</dd>
-            </div>
-            <div className="flex justify-between gap-2">
               <dt className="text-slate-500 dark:text-slate-400">Academic Year</dt>
               <dd className="font-semibold text-right">{selectedYear?.name}</dd>
             </div>
@@ -256,6 +252,10 @@ export function ChallengeConfigurator({
               <dd className="font-semibold text-right">
                 {selectedUnit ? `Unit ${selectedUnit.unitNumber}: ${selectedUnit.name}` : 'All Units'}
               </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-500 dark:text-slate-400">Category</dt>
+              <dd className="font-semibold text-right">{CHALLENGE_CATEGORY_LABELS[category]}</dd>
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-slate-500 dark:text-slate-400">Difficulty</dt>
