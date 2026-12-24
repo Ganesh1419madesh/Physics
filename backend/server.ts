@@ -7,8 +7,7 @@ import fs from 'node:fs';
 import { createServer as createViteServer } from 'vite';
 import { getDb } from './server/db.ts';
 import {
-  applyPhysicsChallengeQuestionsMigration,
-  applyPhysicsReferenceMigration,
+  applyStudyContentMigrations,
   seedDatabaseIfEmpty,
 } from './server/seed.ts';
 import { registerRoutes } from './server/routes.ts';
@@ -36,8 +35,7 @@ async function startServer() {
   const seedDisabledMarker = path.join(process.cwd(), 'backend', 'data', '.seed-disabled');
 
   if (fs.existsSync(seedDisabledMarker)) {
-    applyPhysicsChallengeQuestionsMigration(db);
-    applyPhysicsReferenceMigration(db);
+    applyStudyContentMigrations(db);
   } else {
     seedDatabaseIfEmpty(db);
   }
