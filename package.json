@@ -5,15 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "tsx backend/server.ts",
-    "start": "node backend/server.ts",
+    "start": "tsx backend/server.ts",
     "build": "vite build frontend --config frontend/vite.config.ts",
     "preview": "vite preview frontend --config frontend/vite.config.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
     "@e965/xlsx": "^0.20.3",
+    "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/katex": "^0.16.8",
     "@types/multer": "^2.3.0",
@@ -42,7 +42,7 @@
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
-    "tsx": "^4.21.0",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vite-plugin-pwa": "^2.0.0"
   },

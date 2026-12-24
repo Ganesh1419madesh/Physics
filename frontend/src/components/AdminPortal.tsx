@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Database,
   Download,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   FileText,
   FileUp,
@@ -17,6 +19,7 @@ import {
   LayoutDashboard,
   Megaphone,
   Moon,
+  Plus,
   Settings,
   Sun,
   Trophy,
@@ -120,30 +123,40 @@ export function AdminPortal({
 
   // Students
   const [students, setStudents] = useState<Array<Record<string, unknown>>>([]);
+  const [registeredStudentPasswords, setRegisteredStudentPasswords] = useState<
+    Record<number, { password: string; changedAt: string }>
+  >({});
+  const [visibleStudentPasswords, setVisibleStudentPasswords] = useState<Record<number, boolean>>({});
   const [newStuCode, setNewStuCode] = useState('');
   const [newStuName, setNewStuName] = useState('');
   const [newStuEmail, setNewStuEmail] = useState('');
-  const [newStuReg, setNewStuReg] = useState('');
+  const [newStuDepartment, setNewStuDepartment] = useState('');
   const [newStuYear, setNewStuYear] = useState<number>(years[0]?.id ?? 1);
   const [newStuDob, setNewStuDob] = useState('');
   const [newStuForceChange, setNewStuForceChange] = useState(true);
 
-  // Unit & Year editors
+  // Academic year editor
   const [creatingYearCode, setCreatingYearCode] = useState('');
   const [creatingYearName, setCreatingYearName] = useState('');
   const [creatingYearDescription, setCreatingYearDescription] = useState('');
   const [editingYear, setEditingYear] = useState<AcademicYear | null>(null);
   const [editingYearName, setEditingYearName] = useState('');
   const [editingYearDescription, setEditingYearDescription] = useState('');
+
+  // Unit editor
   const [newUnitYearId, setNewUnitYearId] = useState<number>(years[0]?.id ?? 0);
   const [newUnitNumber, setNewUnitNumber] = useState(1);
   const [newUnitName, setNewUnitName] = useState('');
   const [newUnitDescription, setNewUnitDescription] = useState('');
   const [newUnitSyllabus, setNewUnitSyllabus] = useState('');
+  const [showUnitForm, setShowUnitForm] = useState(false);
   const [editingUnit, setEditingUnit] = useState<PhysicsUnit | null>(null);
   const [unitNameInput, setUnitNameInput] = useState('');
+  const [unitYearInput, setUnitYearInput] = useState<number>(years[0]?.id ?? 0);
   const [unitDescInput, setUnitDescInput] = useState('');
   const [unitSylInput, setUnitSylInput] = useState('');
+  const [unitListView, setUnitListView] = useState<'visible' | 'hidden'>('visible');
+  const [unitVisibilityOverrides, setUnitVisibilityOverrides] = useState<Record<number, boolean>>({});
   const availableUnitNumbers = [1, 2, 3, 4, 5].filter(
     (number) =>
       !units.some((unit) => unit.academicYearId === newUnitYearId && unit.unitNumber === number)
@@ -234,32 +247,152 @@ export function AdminPortal({
     loadModuleData(activeMod);
   }, [activeMod]);
 
+  useEffect(() => {
+    if (activeMod !== 'students') return;
+    const intervalId = window.setInterval(() => loadModuleData('students', true), 15000);
+    return () => window.clearInterval(intervalId);
+  }, [activeMod]);
+
+  useEffect(() => {
+    if (years.length > 0 && !years.some((year) => year.id === newUnitYearId)) {
+      setNewUnitYearId(years[0].id);
+      setNewUnitNumber(1);
+    }
+  }, [years, newUnitYearId]);
+
   const handleCreateStudent = async (e: FormEvent) => {
     e.preventDefault();
     try {
       const createdCode = newStuCode.trim().toUpperCase();
-      await apiRequest('/api/admin/students', {
-        method: 'POST',
-        body: JSON.stringify({
-          userCode: createdCode,
-          password: newStuDob,
-          academicYearId: newStuYear,
-          name: newStuName,
-          email: newStuEmail,
-          registerNumber: newStuReg,
-          mustChangePassword: newStuForceChange,
-        }),
-      });
+      const initialPassword = newStuDob.trim();
+      const created = await apiRequest<{ id: number; passwordChangedAt: string }>(
+        '/api/admin/students',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            userCode: createdCode,
+            password: initialPassword,
+            academicYearId: newStuYear,
+            name: newStuName,
+            email: newStuEmail,
+            department: newStuDepartment,
+            mustChangePassword: newStuForceChange,
+          }),
+        }
+      );
+      setRegisteredStudentPasswords((current) => ({
+        ...current,
+        [created.id]: { password: initialPassword, changedAt: created.passwordChangedAt },
+      }));
+      setVisibleStudentPasswords((current) => ({ ...current, [created.id]: false }));
       const yearLabel = years.find((y) => y.id === newStuYear)?.name ?? 'Selected Year';
       setNewStuCode('');
       setNewStuDob('');
       setNewStuName('');
       setNewStuEmail('');
-      setNewStuReg('');
-      setStatusNotice(`Account ${createdCode} created for ${yearLabel}.`);
+      setNewStuDepartment('');
+      setStatusNotice(`Student ${createdCode} added successfully to ${yearLabel}.`);
       loadModuleData('students', true);
     } catch (err) {
-      setStatusNotice(err instanceof Error ? err.message : 'Unable to create student');
+      setStatusNotice(
+        err instanceof TypeError
+          ? 'Cannot reach the Physics Arena server. Check that it is running and try again.'
+          : err instanceof Error
+            ? err.message
+            : 'Unable to add student.'
+      );
+    }
+  };
+
+  const handleStudentPasswordToggle = async (
+    studentId: number,
+    userCode: string,
+    passwordIsCurrent: boolean
+  ) => {
+    if (!passwordIsCurrent) {
+      const confirmed = window.confirm(
+        `The current password for ${userCode} cannot be viewed because it is securely hashed. Reset it and reveal a temporary password? The student will need to change it at next login.`
+      );
+      if (!confirmed) return;
+
+      try {
+        const result = await apiRequest<{ temporaryPassword: string; passwordChangedAt: string }>(
+          `/api/admin/students/${studentId}/reset-password`,
+          { method: 'POST' }
+        );
+        setRegisteredStudentPasswords((current) => ({
+          ...current,
+          [studentId]: {
+            password: result.temporaryPassword,
+            changedAt: result.passwordChangedAt,
+          },
+        }));
+        setVisibleStudentPasswords((current) => ({ ...current, [studentId]: true }));
+        setStatusNotice(`Temporary password for ${userCode} is shown in the student list.`);
+      } catch (err) {
+        setStatusNotice(
+          err instanceof TypeError
+            ? 'Cannot reach the Physics Arena server. Check that it is running and try again.'
+            : err instanceof Error
+              ? err.message
+              : 'Unable to reset the student password.'
+        );
+      }
+      return;
+    }
+
+    setVisibleStudentPasswords((current) => ({
+      ...current,
+      [studentId]: !current[studentId],
+    }));
+  };
+
+  const handleCreateYear = async (e: FormEvent) => {
+    e.preventDefault();
+    const code = creatingYearCode.trim().toUpperCase();
+    const name = creatingYearName.trim();
+    const description = creatingYearDescription.trim();
+    if (!code || !name) {
+      setStatusNotice('Enter an academic year code and name.');
+      return;
+    }
+
+    try {
+      await apiRequest('/api/admin/years', {
+        method: 'POST',
+        body: JSON.stringify({ code, name, description }),
+      });
+      setCreatingYearCode('');
+      setCreatingYearName('');
+      setCreatingYearDescription('');
+      setStatusNotice(`Created academic year ${code}: ${name}`);
+      await onRefreshAcademics();
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : 'Unable to create academic year.');
+    }
+  };
+
+  const handleSaveYear = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingYear) return;
+
+    const name = editingYearName.trim();
+    const description = editingYearDescription.trim();
+    if (!name) {
+      setStatusNotice('Enter an academic year name.');
+      return;
+    }
+
+    try {
+      await apiRequest(`/api/admin/years/${editingYear.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name, description }),
+      });
+      setEditingYear(null);
+      setStatusNotice(`Updated academic year ${editingYear.code}: ${name}`);
+      await onRefreshAcademics();
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : 'Unable to update academic year.');
     }
   };
 
@@ -279,69 +412,13 @@ export function AdminPortal({
     }
   };
 
-  const handleSaveUnit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!editingUnit) return;
-    try {
-      await apiRequest(`/api/admin/units/${editingUnit.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          name: unitNameInput,
-          description: unitDescInput,
-          syllabus: unitSylInput,
-        }),
-      });
-      setEditingUnit(null);
-      setStatusNotice(`Updated Unit ${editingUnit.unitNumber}: ${unitNameInput}`);
-      await onRefreshAcademics();
-    } catch (error) {
-      setStatusNotice(error instanceof Error ? error.message : 'Unable to update physics unit.');
-    }
-  };
-
-  const handleCreateYear = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiRequest('/api/admin/years', {
-        method: 'POST',
-        body: JSON.stringify({
-          code: creatingYearCode,
-          name: creatingYearName,
-          description: creatingYearDescription,
-        }),
-      });
-      setCreatingYearCode('');
-      setCreatingYearName('');
-      setCreatingYearDescription('');
-      setStatusNotice(`Academic year ${creatingYearName} created.`);
-      await onRefreshAcademics();
-    } catch (error) {
-      setStatusNotice(error instanceof Error ? error.message : 'Unable to create academic year.');
-    }
-  };
-
-  const handleSaveYear = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!editingYear) return;
-    try {
-      await apiRequest(`/api/admin/years/${editingYear.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ name: editingYearName, description: editingYearDescription }),
-      });
-      setStatusNotice(`Updated academic year ${editingYear.code}.`);
-      setEditingYear(null);
-      await onRefreshAcademics();
-    } catch (error) {
-      setStatusNotice(error instanceof Error ? error.message : 'Unable to update academic year.');
-    }
-  };
-
   const handleCreateUnit = async (e: FormEvent) => {
     e.preventDefault();
-    if (availableUnitNumbers.length === 0) {
+    if (!availableUnitNumbers.includes(newUnitNumber)) {
       setStatusNotice('This academic year already has all five physics units.');
       return;
     }
+
     try {
       await apiRequest('/api/admin/units', {
         method: 'POST',
@@ -354,16 +431,161 @@ export function AdminPortal({
         }),
       });
       setStatusNotice(`Created Unit ${newUnitNumber}: ${newUnitName}`);
-      const nextUnitNumber = availableUnitNumbers.find((number) => number !== newUnitNumber);
-      if (nextUnitNumber) setNewUnitNumber(nextUnitNumber);
       setNewUnitName('');
       setNewUnitDescription('');
       setNewUnitSyllabus('');
+      setShowUnitForm(false);
       await onRefreshAcademics();
     } catch (error) {
       setStatusNotice(error instanceof Error ? error.message : 'Unable to create physics unit.');
     }
   };
+
+  const handleClearUnitForm = () => {
+    const defaultYear =
+      years.find((year) =>
+        [1, 2, 3, 4, 5].some(
+          (number) =>
+            !units.some(
+              (unit) =>
+                unit.academicYearId === year.id &&
+                unit.unitNumber === number
+            )
+        )
+      );
+    const defaultYearId = defaultYear?.id ?? 0;
+    const defaultUnitNumber =
+      [1, 2, 3, 4, 5].find(
+        (number) =>
+          !units.some(
+            (unit) => unit.academicYearId === defaultYearId && unit.unitNumber === number
+          )
+      ) ?? 1;
+
+    setNewUnitYearId(defaultYearId);
+    setNewUnitNumber(defaultUnitNumber);
+    setNewUnitName('');
+    setNewUnitDescription('');
+    setNewUnitSyllabus('');
+  };
+
+  const handleOpenUnitForm = () => {
+    if (showUnitForm) {
+      setShowUnitForm(false);
+      return;
+    }
+
+    const defaultYear =
+      years.find((year) =>
+        [1, 2, 3, 4, 5].some(
+          (number) =>
+            !units.some(
+              (unit) =>
+                unit.academicYearId === year.id &&
+                unit.unitNumber === number
+            )
+        )
+      );
+    const defaultYearId = defaultYear?.id ?? 0;
+    const defaultUnitNumber =
+      [1, 2, 3, 4, 5].find(
+        (number) =>
+          !units.some(
+            (unit) =>
+              unit.academicYearId === defaultYearId &&
+              unit.unitNumber === number
+          )
+      ) ?? 1;
+
+    setNewUnitYearId(defaultYearId);
+    setNewUnitNumber(defaultUnitNumber);
+    setNewUnitName('');
+    setNewUnitDescription('');
+    setNewUnitSyllabus('');
+    setShowUnitForm(true);
+  };
+
+  const handleCancelUnitForm = () => {
+    handleClearUnitForm();
+    setShowUnitForm(false);
+  };
+
+  const handleSaveUnit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingUnit) return;
+
+    try {
+      await apiRequest(`/api/admin/units/${editingUnit.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: unitNameInput,
+          academicYearId: unitYearInput,
+          description: unitDescInput,
+          syllabus: unitSylInput,
+        }),
+      });
+      setEditingUnit(null);
+      setStatusNotice(`Updated unit: ${unitNameInput}`);
+      await onRefreshAcademics();
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : 'Unable to update physics unit.');
+    }
+  };
+
+  const handleDeleteUnit = async (unit: PhysicsUnit) => {
+    const confirmed = window.confirm(
+      `Permanently delete "${unit.name}"? Its questions, videos, imported document records, and related AI recommendations will also be deleted. Past challenge attempts will be retained without a unit assignment. This cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    try {
+      await apiRequest(`/api/admin/units/${unit.id}`, { method: 'DELETE' });
+      if (editingUnit?.id === unit.id) setEditingUnit(null);
+      setStatusNotice(`Deleted unit: ${unit.name}`);
+      await onRefreshAcademics();
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : 'Unable to delete physics unit.');
+    }
+  };
+
+  const handleSetUnitHidden = async (unit: PhysicsUnit, isHidden: boolean) => {
+    const previousListView = unitListView;
+    setUnitVisibilityOverrides((current) => ({ ...current, [unit.id]: isHidden }));
+    if (!isHidden) setUnitListView('visible');
+
+    try {
+      await apiRequest(`/api/admin/units/${unit.id}/visibility`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isHidden }),
+      });
+      setStatusNotice(`${isHidden ? 'Hidden' : 'Unhidden'} unit: ${unit.name}`);
+      try {
+        await onRefreshAcademics();
+        setUnitVisibilityOverrides((current) => {
+          const next = { ...current };
+          delete next[unit.id];
+          return next;
+        });
+      } catch (error) {
+        setStatusNotice(
+          `${isHidden ? 'Hidden' : 'Unhidden'} unit, but the list could not be refreshed: ${
+            error instanceof Error ? error.message : 'Refresh failed.'
+          }`
+        );
+      }
+    } catch (error) {
+      setUnitVisibilityOverrides((current) => {
+        const next = { ...current };
+        delete next[unit.id];
+        return next;
+      });
+      if (!isHidden) setUnitListView(previousListView);
+      setStatusNotice(error instanceof Error ? error.message : 'Unable to update unit visibility.');
+    }
+  };
+
+  const isUnitHidden = (unit: PhysicsUnit) =>
+    unitVisibilityOverrides[unit.id] ?? Boolean(unit.isHidden);
 
   return (
     <div className="arena-admin max-w-7xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -410,7 +632,10 @@ export function AdminPortal({
       {/* Main Content Area */}
       <div className="lg:col-span-9 space-y-6">
         {statusNotice && (
-          <div role="status" className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-xs text-cyan-700 dark:text-cyan-300">
+          <div
+            role="status"
+            className="admin-status-notice p-4 rounded-xl bg-white dark:bg-slate-950 border border-cyan-500/40 text-center text-xs text-cyan-700 dark:text-cyan-300 shadow-2xl shadow-slate-950/25"
+          >
             {statusNotice}
           </div>
         )}
@@ -553,21 +778,21 @@ export function AdminPortal({
                   type="text"
                   value={newStuName}
                   onChange={(e) => setNewStuName(e.target.value)}
-                  placeholder="Student Name (optional)"
+                  placeholder="Student Name"
                   className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
                 />
                 <input
                   type="text"
-                  value={newStuReg}
-                  onChange={(e) => setNewStuReg(e.target.value.toUpperCase())}
-                  placeholder="Register No (optional)"
-                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono"
+                  value={newStuDepartment}
+                  onChange={(e) => setNewStuDepartment(e.target.value)}
+                  placeholder="Department"
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
                 />
                 <input
                   type="email"
                   value={newStuEmail}
                   onChange={(e) => setNewStuEmail(e.target.value)}
-                  placeholder="College Email (optional)"
+                  placeholder="Email ID (optional)"
                   className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
                 />
               </div>
@@ -597,60 +822,103 @@ export function AdminPortal({
                     <th className="p-3 text-left">User ID</th>
                     <th className="p-3 text-left">Name</th>
                     <th className="p-3 text-left">Reg No</th>
+                    <th className="p-3 text-left">Password</th>
                     <th className="p-3 text-left">Academic Year</th>
                     <th className="p-3 text-right">Points</th>
                     <th className="p-3 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {students.map((s) => (
-                    <tr key={Number(s.id)}>
-                      <td className="p-3 font-mono">{String(s.user_code)}</td>
-                      <td className="p-3 font-medium">{String(s.name)}</td>
-                      <td className="p-3 font-mono">{String(s.register_number)}</td>
-                      <td className="p-3">
-                        <select
-                          aria-label={`Academic year for ${String(s.user_code)}`}
-                          value={Number(s.academic_year_id)}
-                          onChange={async (e) => {
-                            const nextYearId = Number(e.target.value);
-                            await apiRequest(`/api/admin/students/${s.id}/year`, {
-                              method: 'PUT',
-                              body: JSON.stringify({ academicYearId: nextYearId }),
-                            });
-                            setStatusNotice(
-                              `Updated ${String(s.user_code)} to ${
-                                years.find((y) => y.id === nextYearId)?.name ?? 'new year'
-                              }.`
-                            );
-                            loadModuleData('students', true);
-                          }}
-                          className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-                        >
-                          {years.map((y) => (
-                            <option key={y.id} value={y.id}>
-                              {y.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="p-3 text-right font-mono">{Number(s.total_points)}</td>
-                      <td className="p-3 text-right">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await apiRequest(`/api/admin/students/${s.id}/toggle-active`, {
-                              method: 'PUT',
-                            });
-                            loadModuleData('students');
-                          }}
-                          className="text-cyan-600 dark:text-cyan-400 hover:underline"
-                        >
-                          {s.is_active ? 'Active' : 'Disabled'}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {students.map((s) => {
+                    const studentId = Number(s.id);
+                    const userCode = String(s.user_code);
+                    const registeredPassword = registeredStudentPasswords[studentId];
+                    const passwordIsCurrent =
+                      registeredPassword?.changedAt === String(s.password_changed_at);
+                    return (
+                      <tr key={studentId}>
+                        <td className="p-3 font-mono">{userCode}</td>
+                        <td className="p-3 font-medium">{String(s.name)}</td>
+                        <td className="p-3 font-mono">{String(s.register_number)}</td>
+                        <td className="p-3 font-mono">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>
+                              {visibleStudentPasswords[studentId] && passwordIsCurrent
+                                ? registeredPassword.password
+                                : '••••••••'}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={
+                                passwordIsCurrent
+                                  ? `${visibleStudentPasswords[studentId] ? 'Hide' : 'Show'} password for ${userCode}`
+                                  : `Reset and reveal a temporary password for ${userCode}`
+                              }
+                              title={
+                                passwordIsCurrent
+                                  ? 'Toggle password visibility'
+                                  : 'Reset password and reveal a temporary password'
+                              }
+                              aria-pressed={Boolean(
+                                passwordIsCurrent && visibleStudentPasswords[studentId]
+                              )}
+                              onClick={() =>
+                                handleStudentPasswordToggle(studentId, userCode, passwordIsCurrent)
+                              }
+                              className="inline-flex items-center justify-center rounded text-slate-400 hover:text-cyan-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50"
+                            >
+                              {visibleStudentPasswords[studentId] && passwordIsCurrent ? (
+                                <EyeOff aria-hidden="true" className="h-3.5 w-3.5" />
+                              ) : (
+                                <Eye aria-hidden="true" className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </span>
+                        </td>
+                        <td className="p-3">
+                          <select
+                            aria-label={`Academic year for ${userCode}`}
+                            value={Number(s.academic_year_id)}
+                            onChange={async (e) => {
+                              const nextYearId = Number(e.target.value);
+                              await apiRequest(`/api/admin/students/${s.id}/year`, {
+                                method: 'PUT',
+                                body: JSON.stringify({ academicYearId: nextYearId }),
+                              });
+                              setStatusNotice(
+                                `Updated ${userCode} to ${
+                                  years.find((y) => y.id === nextYearId)?.name ?? 'new year'
+                                }.`
+                              );
+                              loadModuleData('students', true);
+                            }}
+                            className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                          >
+                            {years.map((y) => (
+                              <option key={y.id} value={y.id}>
+                                {y.name}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="p-3 text-right font-mono">{Number(s.total_points)}</td>
+                        <td className="p-3 text-right">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiRequest(`/api/admin/students/${s.id}/toggle-active`, {
+                                method: 'PUT',
+                              });
+                              loadModuleData('students');
+                            }}
+                            className="text-cyan-600 dark:text-cyan-400 hover:underline"
+                          >
+                            {s.is_active ? 'Active' : 'Disabled'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -756,153 +1024,242 @@ export function AdminPortal({
         {/* 4. Unit Management */}
         {activeMod === 'units' && (
           <div className="space-y-5">
-            <h1 className="font-display text-2xl font-bold">Configurable Physics Units (5 per Year)</h1>
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="font-display text-lg font-bold">Unit Management</h3>
+              <button
+                type="button"
+                onClick={handleOpenUnitForm}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                aria-expanded={showUnitForm}
+                aria-label={showUnitForm ? 'Close add unit form' : 'Add unit'}
+                title={showUnitForm ? 'Close' : 'Add unit'}
+              >
+                <Plus className="h-4 w-4" />
+                <span>Add</span>
+              </button>
+            </div>
 
-            <form
-              onSubmit={handleCreateUnit}
-              className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1528] sm:grid-cols-2"
-            >
+            {showUnitForm && (
+              <form
+                onSubmit={handleCreateUnit}
+                className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1528] sm:grid-cols-2"
+              >
+              <label className="space-y-1 text-xs">
+                <span>Unit name</span>
+                <input
+                  required
+                  maxLength={120}
+                  value={newUnitName}
+                  onChange={(event) => setNewUnitName(event.target.value)}
+                  placeholder="Type unit name"
+                  aria-label="New unit name"
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+                />
+              </label>
               <label className="space-y-1 text-xs">
                 <span>Academic year</span>
                 <select
                   required
                   value={newUnitYearId}
                   onChange={(event) => {
-                    setNewUnitYearId(Number(event.target.value));
                     const selectedYearId = Number(event.target.value);
+                    setNewUnitYearId(selectedYearId);
                     const nextAvailable = [1, 2, 3, 4, 5].find(
-                      (number) => !units.some((unit) => unit.academicYearId === selectedYearId && unit.unitNumber === number)
+                      (number) =>
+                        !units.some(
+                          (unit) =>
+                            unit.academicYearId === selectedYearId &&
+                            unit.unitNumber === number
+                        )
                     );
                     if (nextAvailable) setNewUnitNumber(nextAvailable);
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
                 >
-                  {years.map((year) => <option key={year.id} value={year.id}>{year.name}</option>)}
+                  {years.map((year) => (
+                    <option key={year.id} value={year.id}>
+                      {year.name}
+                    </option>
+                  ))}
                 </select>
               </label>
-              <label className="space-y-1 text-xs">
-                <span>Unit number</span>
-                <select
-                  required
-                  value={newUnitNumber}
-                  onChange={(event) => setNewUnitNumber(Number(event.target.value))}
-                  disabled={availableUnitNumbers.length === 0}
-                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+              <div className="flex flex-col-reverse gap-2 sm:col-span-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={handleCancelUnitForm}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
-                  {availableUnitNumbers.map((number) => <option key={number} value={number}>Unit {number}</option>)}
-                </select>
-                {availableUnitNumbers.length === 0 && <span className="text-amber-600">All five units are configured.</span>}
-              </label>
-              <input
-                required
-                maxLength={120}
-                value={newUnitName}
-                onChange={(event) => setNewUnitName(event.target.value)}
-                placeholder="Unit name"
-                aria-label="New unit name"
-                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
-              />
-              <input
-                maxLength={500}
-                value={newUnitDescription}
-                onChange={(event) => setNewUnitDescription(event.target.value)}
-                placeholder="Description (optional)"
-                aria-label="New unit description"
-                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
-              />
-              <textarea
-                rows={3}
-                maxLength={4000}
-                value={newUnitSyllabus}
-                onChange={(event) => setNewUnitSyllabus(event.target.value)}
-                placeholder="Syllabus (optional)"
-                aria-label="New unit syllabus"
-                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 sm:col-span-2"
-              />
-              <button
-                type="submit"
-                disabled={years.length === 0 || availableUnitNumbers.length === 0}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-2"
-              >
-                Add Physics Unit
-              </button>
-            </form>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    years.length === 0 ||
+                    availableUnitNumbers.length === 0 ||
+                    newUnitYearId === 0 ||
+                    newUnitName.trim().length === 0
+                  }
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Save
+                </button>
+              </div>
+              </form>
+            )}
 
             {editingUnit && (
               <form
                 onSubmit={handleSaveUnit}
-                className="rounded-2xl border border-cyan-500/40 bg-white dark:bg-[#0D1528] p-5 space-y-3 text-xs"
+                className="rounded-2xl border border-cyan-500/40 bg-white p-5 text-xs dark:bg-[#0D1528]"
               >
-                <div className="font-bold">
-                  Editing Unit {editingUnit.unitNumber}
-                </div>
-                <input
-                  type="text"
-                  required
-                  value={unitNameInput}
-                  onChange={(e) => setUnitNameInput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
-                />
-                <input
-                  type="text"
-                  required
-                  value={unitDescInput}
-                  onChange={(e) => setUnitDescInput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
-                />
-                <textarea
-                  rows={2}
-                  required
-                  value={unitSylInput}
-                  onChange={(e) => setUnitSylInput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
-                />
-                <div className="flex gap-2">
-                  <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white font-semibold">
-                    Save Unit Configuration
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditingUnit(null)}
-                    className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700"
-                  >
-                    Cancel
-                  </button>
+                <div className="mb-3 font-bold">Edit Unit {editingUnit.unitNumber}</div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="space-y-1">
+                    <span>Unit name</span>
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={unitNameInput}
+                      onChange={(event) => setUnitNameInput(event.target.value)}
+                      aria-label="Unit name"
+                      className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span>Academic year</span>
+                    <select
+                      required
+                      value={unitYearInput}
+                      onChange={(event) => setUnitYearInput(Number(event.target.value))}
+                      aria-label="Academic year"
+                      className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      {years.map((year) => (
+                        <option key={year.id} value={year.id}>{year.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={500}
+                    value={unitDescInput}
+                    onChange={(event) => setUnitDescInput(event.target.value)}
+                    aria-label="Unit description (optional)"
+                    placeholder="Description (optional)"
+                    className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 sm:col-span-2 dark:border-slate-700 dark:bg-slate-900"
+                  />
+                  <textarea
+                    rows={3}
+                    maxLength={4000}
+                    value={unitSylInput}
+                    onChange={(event) => setUnitSylInput(event.target.value)}
+                    aria-label="Unit syllabus (optional)"
+                    placeholder="Syllabus (optional)"
+                    className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 sm:col-span-2 dark:border-slate-700 dark:bg-slate-900"
+                  />
+                  <div className="flex flex-col-reverse gap-2 sm:col-span-2 sm:flex-row sm:justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setEditingUnit(null)}
+                      className="rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-700"
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white">
+                      Save Changes
+                    </button>
+                  </div>
                 </div>
               </form>
             )}
 
-            <div className="space-y-3">
-              {units.map((u) => {
-                const yr = years.find((y) => y.id === u.academicYearId);
-                return (
-                  <div
-                    key={u.id}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1528]">
+              <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <h2 className="font-display text-lg font-bold">Unit List</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setUnitListView('visible')}
+                    aria-pressed={unitListView === 'visible'}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${unitListView === 'visible' ? 'bg-blue-600 text-white' : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'}`}
                   >
-                    <div>
-                      <div className="text-xs text-cyan-600 dark:text-cyan-400">
-                        {yr?.name} · Unit {u.unitNumber} · {u.questionCount ?? 0} questions
-                      </div>
-                      <div className="font-semibold text-sm">{u.name}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">{u.syllabus}</div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingUnit(u);
-                        setUnitNameInput(u.name);
-                        setUnitDescInput(u.description);
-                        setUnitSylInput(u.syllabus);
-                      }}
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold shrink-0"
-                    >
-                      Configure Unit
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+                    Active Units ({units.filter((unit) => !isUnitHidden(unit)).length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUnitListView('hidden')}
+                    aria-pressed={unitListView === 'hidden'}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${unitListView === 'hidden' ? 'bg-blue-600 text-white' : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'}`}
+                  >
+                    Show Hidden Units ({units.filter(isUnitHidden).length})
+                  </button>
+                </div>
+              </div>
+              {units.filter((unit) => isUnitHidden(unit) === (unitListView === 'hidden')).length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  {unitListView === 'hidden' ? 'No hidden units.' : 'No visible units have been added yet.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {[...units]
+                    .filter((unit) => isUnitHidden(unit) === (unitListView === 'hidden'))
+                    .sort(
+                      (a, b) =>
+                        a.academicYearId - b.academicYearId || a.unitNumber - b.unitNumber
+                    )
+                    .map((unit) => {
+                      const yearName =
+                        years.find((year) => year.id === unit.academicYearId)?.name ??
+                        'Unknown academic year';
+                      return (
+                        <div
+                          key={unit.id}
+                          className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold">{unit.name}</div>
+                            <div className="text-xs text-slate-500">
+                              {yearName} · Unit {unit.unitNumber} · {unit.questionCount ?? 0} questions
+                              {isUnitHidden(unit) && <span className="ml-2 font-semibold text-amber-500">Hidden</span>}
+                            </div>
+                            <div className="mt-0.5 text-xs text-slate-500">{unit.syllabus}</div>
+                          </div>
+                          <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingUnit(unit);
+                                setUnitNameInput(unit.name);
+                                setUnitYearInput(unit.academicYearId);
+                                setUnitDescInput(unit.description);
+                                setUnitSylInput(unit.syllabus);
+                              }}
+                              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteUnit(unit)}
+                              className="rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:hover:bg-rose-950"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleSetUnitHidden(unit, !isUnitHidden(unit))}
+                              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700"
+                            >
+                              {isUnitHidden(unit) ? 'Unhide' : 'Hide'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </section>
           </div>
         )}
 

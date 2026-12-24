@@ -154,7 +154,7 @@ export function ChallengeConfigurator({
               onChange={(e) => setUnitId(e.target.value === 'all' ? 'all' : Number(e.target.value))}
               className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm"
             >
-              <option value="all">All 5 Units Combined</option>
+              <option value="all">All Units Combined</option>
               {yearUnits.map((u) => (
                 <option key={u.id} value={u.id}>
                   Unit {u.unitNumber}: {u.name}
@@ -254,7 +254,7 @@ export function ChallengeConfigurator({
             <div className="flex justify-between gap-2">
               <dt className="text-slate-500 dark:text-slate-400">Physics Unit</dt>
               <dd className="font-semibold text-right">
-                {selectedUnit ? `Unit ${selectedUnit.unitNumber}: ${selectedUnit.name}` : 'All 5 Units'}
+                {selectedUnit ? `Unit ${selectedUnit.unitNumber}: ${selectedUnit.name}` : 'All Units'}
               </dd>
             </div>
             <div className="flex justify-between gap-2">

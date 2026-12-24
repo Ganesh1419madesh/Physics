@@ -57,7 +57,8 @@ function getUserRecordById(db: DatabaseSync, id: number): AuthUser | null {
     .prepare(
       `SELECT u.id, u.user_code, u.name, u.email, u.role, u.must_change_password, u.is_active,
               sp.register_number, sp.academic_year_id, ay.name AS academic_year_name,
-              fp.department, fp.designation, fp.assigned_year_ids_json, fp.assigned_unit_ids_json
+              COALESCE(fp.department, sp.department) AS department,
+              fp.designation, fp.assigned_year_ids_json, fp.assigned_unit_ids_json
        FROM users u
        LEFT JOIN student_profiles sp ON sp.user_id = u.id
        LEFT JOIN academic_years ay ON ay.id = sp.academic_year_id
@@ -117,6 +118,13 @@ function getSystemChallengeSettings(db: DatabaseSync) {
 }
 
 export function registerRoutes(app: Express, db: DatabaseSync): void {
+  app.use((req, _res, next) => {
+    if (req.url === '/api/v1' || req.url.startsWith('/api/v1/')) {
+      req.url = '/api' + req.url.slice('/api/v1'.length);
+    }
+    next();
+  });
+
   const requireAuth = createAuthMiddleware((id) => getUserRecordById(db, id));
   registerAiAdminRoutes(app, db, requireAuth);
   registerStudyMaterialRoutes(app, db, requireAuth);
@@ -360,7 +368,11 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
     }
 
     const newHash = hashPassword(newPassword.trim());
-    db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(
+    db.prepare(
+      `UPDATE users
+       SET password_hash = ?, password_changed_at = datetime('now'), must_change_password = 0
+       WHERE id = ?`
+    ).run(
       newHash,
       user.id
     );
@@ -415,7 +427,11 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       return;
     }
 
-    db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(
+    db.prepare(
+      `UPDATE users
+       SET password_hash = ?, password_changed_at = datetime('now'), must_change_password = 0
+       WHERE id = ?`
+    ).run(
       hashPassword(pass),
       row.id
     );
@@ -435,20 +451,21 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
   });
 
   // ==================== ACADEMICS & SETTINGS ====================
-  app.get('/api/academics/overview', requireAuth, (_req, res) => {
+  app.get('/api/academics/overview', requireAuth, (req: AuthenticatedRequest, res) => {
     const years = db
       .prepare('SELECT id, code, name, description, sort_order FROM academic_years ORDER BY sort_order')
       .all() as Array<Record<string, unknown>>;
     const units = db
       .prepare(
         `SELECT pu.id, pu.academic_year_id, pu.unit_number, pu.name, pu.description, pu.syllabus,
-                pu.learning_materials_json,
+                pu.learning_materials_json, pu.is_hidden,
                 (SELECT COUNT(*) FROM questions q WHERE q.unit_id = pu.id AND q.status = 'published') AS question_count,
                 (SELECT COUNT(*) FROM videos v WHERE v.unit_id = pu.id AND v.status = 'published') AS video_count
          FROM physics_units pu
+         WHERE (? = 'admin' OR pu.is_hidden = 0)
          ORDER BY pu.academic_year_id, pu.unit_number`
       )
-      .all() as Array<Record<string, unknown>>;
+      .all(req.authUser!.role) as Array<Record<string, unknown>>;
 
     const mappedYears = years.map((y) => ({
       id: Number(y.id),
@@ -466,6 +483,7 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       description: String(u.description),
       syllabus: String(u.syllabus),
       learningMaterials: JSON.parse(String(u.learning_materials_json || '[]')),
+      isHidden: Boolean(u.is_hidden),
       questionCount: Number(u.question_count ?? 0),
       videoCount: Number(u.video_count ?? 0),
     }));
@@ -2227,8 +2245,9 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
   app.get('/api/admin/students', requireAuth, requireRole(['admin', 'faculty']), (_req, res) => {
     const rows = db
       .prepare(
-        `SELECT u.id, u.user_code, u.name, u.email, u.must_change_password, u.is_active, u.last_login_at,
-                sp.register_number, sp.academic_year_id, ay.name AS academic_year_name,
+        `SELECT u.id, u.user_code, u.name, u.email, u.password_changed_at,
+                u.must_change_password, u.is_active, u.last_login_at,
+                sp.register_number, sp.department, sp.academic_year_id, ay.name AS academic_year_name,
                 sp.total_points, sp.current_streak, sp.total_challenges, sp.total_correct, sp.total_answered
          FROM users u
          JOIN student_profiles sp ON sp.user_id = u.id
@@ -2245,7 +2264,7 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       userCode,
       name,
       email,
-      registerNumber,
+      department,
       academicYearId,
       dob,
       password,
@@ -2254,7 +2273,7 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       userCode: string;
       name?: string;
       email?: string;
-      registerNumber?: string;
+      department?: string;
       academicYearId: number;
       dob?: string;
       password?: string;
@@ -2284,26 +2303,27 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
     }
 
     const resolvedName = (name ?? '').trim() || `Student ${code}`;
-    const resolvedReg = (registerNumber ?? '').trim().toUpperCase() || code;
+    const resolvedReg = code;
+    const resolvedDepartment = (department ?? '').trim() || null;
     const resolvedEmail = (email ?? '').trim() || `${code.toLowerCase()}@college.edu`;
     const forceChange = typeof mustChangePassword === 'boolean' ? (mustChangePassword ? 1 : 0) : 1;
 
     const secretHash = hashPassword(initialSecret);
+    const passwordChangedAt = new Date().toISOString();
     db.exec('BEGIN IMMEDIATE');
     try {
       const uRes = db
         .prepare(
-          `INSERT INTO users (user_code, name, email, role, password_hash, must_change_password)
-           VALUES (?, ?, ?, 'student', ?, ?)`
+          `INSERT INTO users (
+             user_code, name, email, role, password_hash, must_change_password, password_changed_at
+           ) VALUES (?, ?, ?, 'student', ?, ?, ?)`
         )
-        .run(code, resolvedName, resolvedEmail, secretHash, forceChange);
+        .run(code, resolvedName, resolvedEmail, secretHash, forceChange, passwordChangedAt);
       const uId = Number(uRes.lastInsertRowid);
       db.prepare(
-        `INSERT INTO student_profiles (user_id, register_number, academic_year_id, dob_hash)
-         VALUES (?, ?, ?, ?)`
-      ).run(uId, resolvedReg, targetYear.id, secretHash);
-      db.exec('COMMIT');
-
+        `INSERT INTO student_profiles (user_id, register_number, department, academic_year_id, dob_hash)
+         VALUES (?, ?, ?, ?, ?)`
+      ).run(uId, resolvedReg, resolvedDepartment, targetYear.id, secretHash);
       writeAuditLog(db, {
         userId: req.authUser!.id,
         action: 'STUDENT_CREATED',
@@ -2312,12 +2332,66 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
         details: `Registered student ${code} (${targetYear.name})`,
         ipAddress: req.ip,
       });
-      res.json({ ok: true, id: uId, userCode: code, academicYearName: targetYear.name });
-    } catch {
+      db.exec('COMMIT');
+      res.json({
+        ok: true,
+        id: uId,
+        userCode: code,
+        academicYearName: targetYear.name,
+        passwordChangedAt,
+      });
+    } catch (err) {
       db.exec('ROLLBACK');
-      res.status(400).json({ error: 'Student User ID or Register Number already exists.' });
+      if (
+        err instanceof Error &&
+        (err.message.includes('UNIQUE constraint failed: users.user_code') ||
+          err.message.includes('UNIQUE constraint failed: student_profiles.register_number'))
+      ) {
+        res.status(409).json({ error: 'This User ID is already registered.' });
+        return;
+      }
+      throw err;
     }
   });
+
+  app.post(
+    '/api/admin/students/:id/reset-password',
+    requireAuth,
+    requireRole(['admin']),
+    (req: AuthenticatedRequest, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isSafeInteger(id) || id < 1) {
+        res.status(400).json({ error: 'Invalid student ID.' });
+        return;
+      }
+
+      const student = db
+        .prepare(`SELECT user_code FROM users WHERE id = ? AND role = 'student'`)
+        .get(id) as { user_code: string } | undefined;
+      if (!student) {
+        res.status(404).json({ error: 'Student not found.' });
+        return;
+      }
+
+      const temporaryPassword = crypto.randomBytes(9).toString('base64url');
+      const passwordChangedAt = new Date().toISOString();
+      db.prepare(
+        `UPDATE users
+         SET password_hash = ?, password_changed_at = ?, must_change_password = 1
+         WHERE id = ? AND role = 'student'`
+      ).run(hashPassword(temporaryPassword), passwordChangedAt, id);
+      writeAuditLog(db, {
+        userId: req.authUser!.id,
+        action: 'STUDENT_PASSWORD_RESET',
+        entityType: 'user',
+        entityId: id,
+        details: `Reset password for student ${student.user_code}`,
+        ipAddress: req.ip,
+      });
+
+      res.json({ ok: true, temporaryPassword, passwordChangedAt });
+    }
+  );
 
   app.put('/api/admin/students/:id/year', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
@@ -2521,28 +2595,241 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
     res.json({ ok: true });
   });
 
-  app.put('/api/admin/units/:id', requireAuth, requireRole(['admin']), (req, res) => {
-    const id = Number(req.params.id);
-    const { name, description, syllabus, learningMaterials } = req.body as {
-      name: string;
-      description: string;
-      syllabus: string;
-      learningMaterials?: unknown[];
-    };
-    db.prepare(
-      `UPDATE physics_units
-       SET name = ?, description = ?, syllabus = ?,
-           learning_materials_json = COALESCE(?, learning_materials_json)
-       WHERE id = ?`
-    ).run(
-      name.trim(),
-      description.trim(),
-      syllabus.trim(),
-      learningMaterials ? JSON.stringify(learningMaterials) : null,
-      id
-    );
-    res.json({ ok: true });
+  app.post('/api/admin/units', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const body = (req.body ?? {}) as { name?: unknown; academicYearId?: unknown };
+    if (typeof body.name !== 'string' || !body.name.trim()) {
+      res.status(400).json({ error: 'Unit name is required.' });
+      return;
+    }
+
+    const academicYearId = Number(body.academicYearId);
+    if (!Number.isSafeInteger(academicYearId)) {
+      res.status(400).json({ error: 'Select a valid academic year.' });
+      return;
+    }
+    const year = db
+      .prepare('SELECT id, name FROM academic_years WHERE id = ?')
+      .get(academicYearId) as { id: number; name: string } | undefined;
+    if (!year) {
+      res.status(400).json({ error: 'Select a valid academic year.' });
+      return;
+    }
+
+    db.exec('BEGIN IMMEDIATE;');
+    let transactionStarted = true;
+    try {
+      const next = db
+        .prepare(
+          'SELECT COALESCE(MAX(unit_number), 0) + 1 AS unit_number FROM physics_units WHERE academic_year_id = ?'
+        )
+        .get(year.id) as { unit_number: number };
+      const unitNumber = Number(next.unit_number);
+      const result = db
+        .prepare(
+          `INSERT INTO physics_units (
+            academic_year_id, unit_number, name, description, syllabus, learning_materials_json
+          ) VALUES (?, ?, ?, '', '', '[]')`
+        )
+        .run(year.id, unitNumber, body.name.trim());
+      const id = Number(result.lastInsertRowid);
+      writeAuditLog(db, {
+        userId: req.authUser!.id,
+        action: 'UNIT_CREATED',
+        entityType: 'physics_unit',
+        entityId: id,
+        details: `Created Unit ${unitNumber}: ${body.name.trim()} for ${year.name}`,
+        ipAddress: req.ip,
+      });
+      db.exec('COMMIT;');
+      transactionStarted = false;
+      res.status(201).json({ ok: true, id, unitNumber, academicYearName: year.name });
+    } catch (error) {
+      if (transactionStarted) {
+        db.exec('ROLLBACK;');
+      }
+      throw error;
+    }
   });
+
+  app.put('/api/admin/units/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Select a valid unit.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      name?: unknown;
+      academicYearId?: unknown;
+      description?: unknown;
+      syllabus?: unknown;
+      learningMaterials?: unknown;
+    };
+    const existing = db
+      .prepare('SELECT academic_year_id, unit_number FROM physics_units WHERE id = ?')
+      .get(id) as { academic_year_id: number; unit_number: number } | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Unit not found.' });
+      return;
+    }
+
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
+    const syllabus = typeof body.syllabus === 'string' ? body.syllabus.trim() : '';
+    const academicYearId =
+      body.academicYearId === undefined ? Number(existing.academic_year_id) : Number(body.academicYearId);
+    if (
+      !name ||
+      name.length > 120 ||
+      description.length > 500 ||
+      syllabus.length > 4000 ||
+      !Number.isSafeInteger(academicYearId) ||
+      academicYearId <= 0 ||
+      (body.learningMaterials !== undefined && !Array.isArray(body.learningMaterials))
+    ) {
+      res.status(400).json({ error: 'Enter a valid unit name, academic year, description, and syllabus.' });
+      return;
+    }
+    if (!db.prepare('SELECT 1 FROM academic_years WHERE id = ?').get(academicYearId)) {
+      res.status(400).json({ error: 'The selected academic year does not exist.' });
+      return;
+    }
+    if (
+      db
+        .prepare(
+          'SELECT 1 FROM physics_units WHERE academic_year_id = ? AND unit_number = ? AND id != ?'
+        )
+        .get(academicYearId, existing.unit_number, id)
+    ) {
+      res.status(409).json({ error: `Unit ${existing.unit_number} already exists for this academic year.` });
+      return;
+    }
+
+    db.exec('BEGIN IMMEDIATE;');
+    let transactionStarted = true;
+    try {
+      if (academicYearId !== Number(existing.academic_year_id)) {
+        db.prepare('UPDATE questions SET academic_year_id = ? WHERE unit_id = ?').run(academicYearId, id);
+        db.prepare('UPDATE study_materials SET academic_year_id = ? WHERE unit_id = ?').run(academicYearId, id);
+        db.prepare('UPDATE question_import_drafts SET academic_year_id = ? WHERE unit_id = ?').run(academicYearId, id);
+        db.prepare('UPDATE document_imports SET academic_year_id = ? WHERE unit_id = ?').run(academicYearId, id);
+        db.prepare('UPDATE challenge_sessions SET academic_year_id = ? WHERE unit_id = ?').run(academicYearId, id);
+        db.prepare('UPDATE videos SET academic_year_id = ? WHERE unit_id = ?').run(academicYearId, id);
+        db.prepare('UPDATE ai_generated_questions SET academic_year_id = ? WHERE unit_id = ?').run(academicYearId, id);
+      }
+      db.prepare(
+        `UPDATE physics_units
+         SET name = ?, academic_year_id = ?, description = ?, syllabus = ?,
+             learning_materials_json = COALESCE(?, learning_materials_json)
+         WHERE id = ?`
+      ).run(
+        name,
+        academicYearId,
+        description,
+        syllabus,
+        body.learningMaterials === undefined ? null : JSON.stringify(body.learningMaterials),
+        id
+      );
+      writeAuditLog(db, {
+        userId: req.authUser!.id,
+        action: 'PHYSICS_UNIT_UPDATED',
+        entityType: 'physics_unit',
+        entityId: id,
+        details: `Updated unit ${name} for academic year ${academicYearId}`,
+        ipAddress: req.ip,
+      });
+      db.exec('COMMIT;');
+      transactionStarted = false;
+      res.json({ ok: true });
+    } catch (error) {
+      if (transactionStarted) {
+        db.exec('ROLLBACK;');
+      }
+      throw error;
+    }
+  });
+
+  app.patch(
+    '/api/admin/units/:id/visibility',
+    requireAuth,
+    requireRole(['admin']),
+    (req: AuthenticatedRequest, res) => {
+      const id = Number(req.params.id);
+      const isHidden = (req.body as { isHidden?: unknown } | undefined)?.isHidden;
+      if (!Number.isSafeInteger(id) || id <= 0 || typeof isHidden !== 'boolean') {
+        res.status(400).json({ error: 'Select a valid unit and visibility setting.' });
+        return;
+      }
+
+      const result = db
+        .prepare('UPDATE physics_units SET is_hidden = ? WHERE id = ?')
+        .run(isHidden ? 1 : 0, id);
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Unit not found.' });
+        return;
+      }
+      writeAuditLog(db, {
+        userId: req.authUser!.id,
+        action: isHidden ? 'PHYSICS_UNIT_HIDDEN' : 'PHYSICS_UNIT_UNHIDDEN',
+        entityType: 'physics_unit',
+        entityId: id,
+        details: `${isHidden ? 'Hidden' : 'Unhid'} physics unit ${id}`,
+        ipAddress: req.ip,
+      });
+      res.json({ ok: true, isHidden });
+    }
+  );
+
+  app.delete(
+    '/api/admin/units/:id',
+    requireAuth,
+    requireRole(['admin']),
+    (req: AuthenticatedRequest, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Select a valid unit.' });
+        return;
+      }
+      const unit = db
+        .prepare('SELECT name, unit_number FROM physics_units WHERE id = ?')
+        .get(id) as { name: string; unit_number: number } | undefined;
+      if (!unit) {
+        res.status(404).json({ error: 'Unit not found.' });
+        return;
+      }
+
+      db.exec('BEGIN IMMEDIATE;');
+      let transactionStarted = true;
+      try {
+        db.prepare('UPDATE challenge_sessions SET unit_id = NULL WHERE unit_id = ?').run(id);
+        db.prepare('DELETE FROM videos WHERE unit_id = ?').run(id);
+        db.prepare('DELETE FROM document_imports WHERE unit_id = ?').run(id);
+        const result = db.prepare('DELETE FROM physics_units WHERE id = ?').run(id);
+        if (result.changes === 0) {
+          db.exec('ROLLBACK;');
+          transactionStarted = false;
+          res.status(404).json({ error: 'Unit not found.' });
+          return;
+        }
+        writeAuditLog(db, {
+          userId: req.authUser!.id,
+          action: 'PHYSICS_UNIT_DELETED',
+          entityType: 'physics_unit',
+          entityId: id,
+          details: `Permanently deleted Unit ${unit.unit_number}: ${unit.name}`,
+          ipAddress: req.ip,
+        });
+        db.exec('COMMIT;');
+        transactionStarted = false;
+        res.json({ ok: true });
+      } catch (error) {
+        if (transactionStarted) {
+          db.exec('ROLLBACK;');
+        }
+        throw error;
+      }
+    }
+  );
 
   // Videos
   app.get('/api/admin/videos', requireAuth, (_req, res) => {
@@ -2825,6 +3112,11 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
         'GET /api/v1/reports/export',
         'GET /api/v1/faculty/overview',
         'GET /api/v1/admin/overview',
+        'POST /api/v1/admin/students/:id/reset-password',
+        'POST /api/v1/admin/units',
+        'PUT /api/v1/admin/units/:id',
+        'PATCH /api/v1/admin/units/:id/visibility',
+        'DELETE /api/v1/admin/units/:id',
         'GET /api/v1/admin/backup',
         'POST /api/v1/admin/videos',
         'POST /api/v1/admin/videos/:id/status',
@@ -2851,9 +3143,10 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       .prepare(
         `SELECT id, academic_year_id, unit_number, name, description, syllabus, learning_materials_json
          FROM physics_units
+         WHERE (? = 'admin' OR is_hidden = 0)
          ORDER BY academic_year_id, unit_number`
       )
-      .all() as Array<Record<string, unknown>>;
+      .all(user.role) as Array<Record<string, unknown>>;
 
     const questionsRaw = yearFilter
       ? (db

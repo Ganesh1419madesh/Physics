@@ -9,6 +9,7 @@ CREATE TABLE users (
   email VARCHAR(190) NOT NULL,
   role ENUM('student', 'faculty', 'admin') NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
+  password_changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   must_change_password TINYINT(1) NOT NULL DEFAULT 1,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -38,6 +39,7 @@ CREATE TABLE physics_units (
 CREATE TABLE student_profiles (
   user_id BIGINT PRIMARY KEY,
   register_number VARCHAR(40) NOT NULL UNIQUE,
+  department VARCHAR(120) NULL,
   academic_year_id BIGINT NOT NULL,
   dob_hash VARCHAR(255) NOT NULL,
   total_points INT NOT NULL DEFAULT 0,

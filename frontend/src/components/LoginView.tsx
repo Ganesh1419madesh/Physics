@@ -37,6 +37,8 @@ export function LoginView({
   const [pendingUser, setPendingUser] = useState<AuthUser | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
 
   // Interactive lighting, focus glow, button ripple & canvas particle burst state
   const [cardHovered, setCardHovered] = useState(false);
@@ -259,15 +261,26 @@ export function LoginView({
                     >
                       New Password (minimum 8 characters)
                     </label>
-                    <input
-                      id="new-pass"
-                      type="password"
-                      required
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Enter new personal password"
-                      className="w-full h-11 px-3.5 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/80 focus:ring-2 focus:ring-cyan-400/30 focus:shadow-[0_0_22px_rgba(34,211,238,0.22)] transition-all duration-200"
-                    />
+                    <div className="relative">
+                      <input
+                        id="new-pass"
+                        type={showNewPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Enter new personal password"
+                        className="w-full h-11 px-3.5 pr-11 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/80 focus:ring-2 focus:ring-cyan-400/30 focus:shadow-[0_0_22px_rgba(34,211,238,0.22)] transition-all duration-200"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+                        onClick={() => setShowNewPassword((visible) => !visible)}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-lg text-slate-400 hover:text-cyan-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50 transition-colors cursor-pointer"
+                      >
+                        {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </div>
                   <div>
                     <label
@@ -276,15 +289,32 @@ export function LoginView({
                     >
                       Confirm New Password
                     </label>
-                    <input
-                      id="confirm-pass"
-                      type="password"
-                      required
-                      value={confirmNewPassword}
-                      onChange={(e) => setConfirmNewPassword(e.target.value)}
-                      placeholder="Re-enter new password"
-                      className="w-full h-11 px-3.5 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/80 focus:ring-2 focus:ring-cyan-400/30 focus:shadow-[0_0_22px_rgba(34,211,238,0.22)] transition-all duration-200"
-                    />
+                    <div className="relative">
+                      <input
+                        id="confirm-pass"
+                        type={showConfirmNewPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        value={confirmNewPassword}
+                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        placeholder="Re-enter new password"
+                        className="w-full h-11 px-3.5 pr-11 rounded-xl border border-slate-700/80 bg-[#040916]/85 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/80 focus:ring-2 focus:ring-cyan-400/30 focus:shadow-[0_0_22px_rgba(34,211,238,0.22)] transition-all duration-200"
+                      />
+                      <button
+                        type="button"
+                        aria-label={
+                          showConfirmNewPassword ? 'Hide confirmation password' : 'Show confirmation password'
+                        }
+                        onClick={() => setShowConfirmNewPassword((visible) => !visible)}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-lg text-slate-400 hover:text-cyan-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50 transition-colors cursor-pointer"
+                      >
+                        {showConfirmNewPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                   <button
                     type="submit"
