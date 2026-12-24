@@ -809,33 +809,32 @@ export function ensureTodayDailyChallenges(db: DatabaseSync): void {
 }
 
 function ensureRequestedStudentAccount(db: DatabaseSync): void {
+  const existing = db
+    .prepare(`SELECT id FROM users WHERE UPPER(user_code) = 'BU240507'`)
+    .get() as { id: number } | undefined;
+  if (existing) return;
+
   const ug1 = db
     .prepare(`SELECT id FROM academic_years WHERE code = 'UG1' ORDER BY sort_order LIMIT 1`)
     .get() as { id: number } | undefined;
   if (!ug1) return;
 
-  for (const code of ['BU240507', 'BUZ48587']) {
-    const existing = db
-      .prepare(`SELECT id FROM users WHERE UPPER(user_code) = ?`)
-      .get(code) as { id: number } | undefined;
-    if (existing) continue;
-
-    const dobHash = hashPassword('14/10/2006');
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const res = db
-        .prepare(
-          `INSERT INTO users (user_code, name, email, role, password_hash, must_change_password, is_active)
-           VALUES (?, ?, ?, 'student', ?, 1, 1)`
-        )
-        .run(code, `Student ${code}`, `${code.toLowerCase()}@college.edu`, dobHash);
-      db.prepare(
-        `INSERT INTO student_profiles (user_id, register_number, academic_year_id, dob_hash)
-         VALUES (?, ?, ?, ?)`
-      ).run(Number(res.lastInsertRowid), code, ug1.id, dobHash);
-      db.exec('COMMIT');
-    } catch {
-      db.exec('ROLLBACK');
-    }
+  const code = 'BU240507';
+  const dobHash = hashPassword('14/10/2006');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const res = db
+      .prepare(
+        `INSERT INTO users (user_code, name, email, role, password_hash, must_change_password, is_active)
+         VALUES (?, ?, ?, 'student', ?, 1, 1)`
+      )
+      .run(code, `Student ${code}`, `${code.toLowerCase()}@college.edu`, dobHash);
+    db.prepare(
+      `INSERT INTO student_profiles (user_id, register_number, academic_year_id, dob_hash)
+       VALUES (?, ?, ?, ?)`
+    ).run(Number(res.lastInsertRowid), code, ug1.id, dobHash);
+    db.exec('COMMIT');
+  } catch {
+    db.exec('ROLLBACK');
   }
 }
