@@ -4,6 +4,8 @@ import {
   SEED_QUESTIONS,
   SEED_UNITS,
   SEED_YEARS,
+  REFERENCE_EQUATION_QUESTIONS,
+  REFERENCE_FORMULA_QUESTIONS,
   SOUND_DOCX_QUESTIONS,
   SOUND_DOCX_TOPICS,
 } from './seedData.ts';
@@ -441,6 +443,181 @@ export function seedDatabaseIfEmpty(db: DatabaseSync): void {
 export function applyStudyContentMigrations(db: DatabaseSync): void {
   applySoundNotesMigration(db);
   applySoundDocumentImportMigration(db);
+  applyPhysicsChallengeQuestionsMigration(db);
+  applyPhysicsReferenceMigration(db);
+}
+
+export function applyPhysicsChallengeQuestionsMigration(db: DatabaseSync): void {
+  const migrationId = 'seed-equation-and-formula-challenge-questions-v1';
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS content_migrations (
+      migration_id TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+  if (db.prepare('SELECT 1 FROM content_migrations WHERE migration_id = ?').get(migrationId)) return;
+
+  const years = db.prepare('SELECT id, code FROM academic_years').all() as Array<{ id: number; code: string }>;
+  const units = db
+    .prepare('SELECT id, academic_year_id, unit_number FROM physics_units')
+    .all() as Array<{ id: number; academic_year_id: number; unit_number: number }>;
+  const yearIds = new Map(years.map((year) => [year.code, year.id]));
+  if (yearIds.size === 0) return;
+  const unitIds = new Map(units.map((unit) => [`${unit.academic_year_id}-${unit.unit_number}`, unit.id]));
+  const faculty = db.prepare(`SELECT id FROM users WHERE role = 'faculty' ORDER BY id LIMIT 1`).get() as
+    | { id: number }
+    | undefined;
+  const admin = db.prepare(`SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`).get() as
+    | { id: number }
+    | undefined;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const publishBuiltInQuestion = db.prepare(
+      `UPDATE questions SET status = 'published', approved_by = ?
+       WHERE academic_year_id = ? AND unit_id = ? AND category = ? AND prompt = ?
+         AND status = 'draft' AND created_by = ?`
+    );
+    const insertQuestion = db.prepare(
+      `INSERT INTO questions (
+        academic_year_id, unit_id, category, difficulty, subtype, prompt, formula_latex,
+        given_values_json, required_quantity, correct_answer, numerical_tolerance, expected_unit,
+        options_json, pairs_json, explanation, step_by_step_json, status, created_by, approved_by
+      )
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM questions
+        WHERE academic_year_id = ? AND unit_id = ? AND category = ? AND prompt = ?
+      )`
+    );
+
+    for (const question of SEED_QUESTIONS.filter((item) =>
+      ['equation_challenge', 'numerical_challenge', 'match_formula'].includes(item.category)
+    )) {
+      const yearId = yearIds.get(question.yearCode);
+      if (yearId === undefined) continue;
+      const unitId = unitIds.get(`${yearId}-${question.unitNumber}`);
+      if (unitId === undefined) continue;
+      if (faculty) {
+        publishBuiltInQuestion.run(
+          admin?.id ?? null,
+          yearId,
+          unitId,
+          question.category,
+          question.prompt,
+          faculty.id
+        );
+      }
+      insertQuestion.run(
+        yearId,
+        unitId,
+        question.category,
+        question.difficulty,
+        question.subtype ?? null,
+        question.prompt,
+        question.formulaLatex ?? null,
+        JSON.stringify(question.givenValues ?? []),
+        question.requiredQuantity ?? null,
+        question.correctAnswer,
+        question.numericalTolerance ?? 2.0,
+        question.expectedUnit ?? null,
+        JSON.stringify(question.options ?? []),
+        JSON.stringify(question.pairs ?? []),
+        question.explanation,
+        JSON.stringify(question.stepByStep ?? []),
+        faculty?.id ?? null,
+        admin?.id ?? null,
+        yearId,
+        unitId,
+        question.category,
+        question.prompt
+      );
+    }
+
+    db.prepare('INSERT INTO content_migrations (migration_id) VALUES (?)').run(migrationId);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function applyPhysicsReferenceMigration(db: DatabaseSync): void {
+  const migrationId = 'import-physics-arena-formula-equation-reference-v1';
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS content_migrations (
+      migration_id TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+  if (db.prepare('SELECT 1 FROM content_migrations WHERE migration_id = ?').get(migrationId)) return;
+
+  const years = db.prepare('SELECT id, code FROM academic_years ORDER BY sort_order, id').all() as
+    Array<{ id: number; code: string }>;
+  const yearId = years.find((year) => year.code === 'UG1')?.id ?? years[0]?.id;
+  if (yearId === undefined) return;
+  const units = db
+    .prepare('SELECT id, academic_year_id, unit_number FROM physics_units WHERE academic_year_id = ? ORDER BY unit_number, id')
+    .all(yearId) as Array<{ id: number; academic_year_id: number; unit_number: number }>;
+  if (units.length === 0) return;
+
+  const faculty = db.prepare(`SELECT id FROM users WHERE role = 'faculty' ORDER BY id LIMIT 1`).get() as
+    | { id: number }
+    | undefined;
+  const admin = db.prepare(`SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`).get() as
+    | { id: number }
+    | undefined;
+  const referenceQuestions = [...REFERENCE_EQUATION_QUESTIONS, ...REFERENCE_FORMULA_QUESTIONS];
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const insertQuestion = db.prepare(
+      `INSERT INTO questions (
+        academic_year_id, unit_id, category, difficulty, subtype, prompt, formula_latex,
+        given_values_json, required_quantity, correct_answer, numerical_tolerance, expected_unit,
+        options_json, pairs_json, explanation, step_by_step_json, status, created_by, approved_by
+      )
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM questions
+        WHERE academic_year_id = ? AND unit_id = ? AND category = ? AND prompt = ?
+      )`
+    );
+    for (const question of referenceQuestions) {
+      const targetUnit =
+        units.find((unit) => unit.unit_number === question.unitNumber) ?? units[0];
+      if (!targetUnit) continue;
+      insertQuestion.run(
+        yearId,
+        targetUnit.id,
+        question.category,
+        question.difficulty,
+        question.subtype ?? null,
+        question.prompt,
+        question.formulaLatex ?? null,
+        JSON.stringify(question.givenValues ?? []),
+        question.requiredQuantity ?? null,
+        question.correctAnswer,
+        question.numericalTolerance ?? 2.0,
+        question.expectedUnit ?? null,
+        JSON.stringify(question.options ?? []),
+        JSON.stringify(question.pairs ?? []),
+        question.explanation,
+        JSON.stringify(question.stepByStep ?? []),
+        faculty?.id ?? null,
+        admin?.id ?? null,
+        yearId,
+        targetUnit.id,
+        question.category,
+        question.prompt
+      );
+    }
+    db.prepare('INSERT INTO content_migrations (migration_id) VALUES (?)').run(migrationId);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 function applySoundNotesMigration(db: DatabaseSync): void {
