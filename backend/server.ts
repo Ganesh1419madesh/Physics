@@ -1,6 +1,7 @@
 
 import 'dotenv/config';
 import express from 'express';
+import cors from 'cors';
 import dotenv from 'dotenv';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -15,11 +16,72 @@ import { startAiJobWorker } from './server/aiService.ts';
 
 dotenv.config({ path: path.resolve(process.cwd(), 'backend', '.env') });
 
+function getAllowedCorsOrigins(): Set<string> {
+  const allowedOrigins = new Set([
+    'capacitor://localhost',
+    'ionic://localhost',
+  ]);
+  const configuredOrigins = [
+    ...(process.env.CORS_ORIGINS ?? '').split(','),
+    process.env.APP_URL ?? '',
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : '',
+  ];
+
+  for (const value of configuredOrigins) {
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
+    } catch {
+      throw new Error(`Invalid CORS origin configured: ${trimmed}`);
+    }
+
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`CORS origins must use HTTP or HTTPS: ${trimmed}`);
+    }
+    allowedOrigins.add(parsed.origin);
+  }
+
+  return allowedOrigins;
+}
+
+function isLocalDevelopmentOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
   app.set('trust proxy', 1);
+  const allowedOrigins = getAllowedCorsOrigins();
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        callback(
+          null,
+          !origin || allowedOrigins.has(origin) || isLocalDevelopmentOrigin(origin)
+        );
+      },
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
+      credentials: false,
+      optionsSuccessStatus: 204,
+    })
+  );
   app.use(express.json({ limit: '6mb' }));
   app.use(express.urlencoded({ extended: true }));
 
