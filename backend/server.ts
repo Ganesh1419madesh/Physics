@@ -1,12 +1,11 @@
-
 import 'dotenv/config';
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import path from 'node:path';
 import fs from 'node:fs';
 import { createServer as createViteServer } from 'vite';
-import { getDb } from './server/db.ts';
+import { closeDb, getDb, initDatabase } from './server/db.ts';
 import {
   applyStudyContentMigrations,
   seedDatabaseIfEmpty,
@@ -94,19 +93,46 @@ async function startServer() {
   });
 
   const db = getDb();
-  const seedDisabledMarker = path.join(process.cwd(), 'backend', 'data', '.seed-disabled');
+  await initDatabase(db);
 
-  if (fs.existsSync(seedDisabledMarker)) {
-    applyStudyContentMigrations(db);
+  const seedDisabledMarker = path.join(process.cwd(), 'backend', 'data', '.seed-disabled');
+  const skipSeed =
+    process.env.DISABLE_DEMO_SEED?.trim().toLowerCase() === 'true' ||
+    fs.existsSync(seedDisabledMarker);
+
+  if (skipSeed) {
+    await applyStudyContentMigrations(db);
   } else {
-    seedDatabaseIfEmpty(db);
+    await seedDatabaseIfEmpty(db);
   }
 
   registerRoutes(app, db);
-  startAiJobWorker(db);
+  await startAiJobWorker(db);
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'Physics Arena API', version: 'v1' });
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await db.queryOne('SELECT 1 AS ok');
+      res.json({
+        ok: true,
+        service: 'Physics Arena API',
+        version: 'v1',
+        database: 'supabase-postgres',
+      });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        service: 'Physics Arena API',
+        version: 'v1',
+        database: 'unavailable',
+      });
+    }
+  });
+
+  // Centralized error handler for async Express routes
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('Unhandled server error:', err);
+    if (res.headersSent) return;
+    res.status(500).json({ error: 'Internal server error.' });
   });
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -129,9 +155,17 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Physics Arena server running on port ${PORT}`);
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Physics Arena server running on port ${PORT} (PostgreSQL / Supabase)`);
   });
+
+  const shutdown = () => {
+    server.close(() => {
+      void closeDb().finally(() => process.exit(0));
+    });
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
 startServer().catch((err) => {
