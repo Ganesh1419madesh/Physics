@@ -9,7 +9,6 @@ import {
   Clock3,
   Flame,
   FunctionSquare,
-  Gauge,
   Gamepad2,
   GraduationCap,
   Layers3,
@@ -53,8 +52,9 @@ const ARENAS: Array<{
   accent: 'violet' | 'cyan' | 'amber';
 }> = [
   { title: 'Quiz Battle', subtitle: 'Fast concept combat', category: 'physics_quiz', icon: Gamepad2, accent: 'violet' },
-  { title: 'Formula Quest', subtitle: 'Master laws & symbols', category: 'equation_challenge', icon: FunctionSquare, accent: 'cyan' },
-  { title: 'Time Attack', subtitle: 'Beat the countdown', category: 'numerical_challenge', icon: Gauge, accent: 'amber' },
+  { title: 'Equation Challenge', subtitle: 'Practice physics equations', category: 'equation_challenge', icon: FunctionSquare, accent: 'cyan' },
+  { title: 'Formula Challenge', subtitle: 'Master laws & symbols', category: 'equation_challenge', icon: FunctionSquare, accent: 'cyan' },
+  { title: 'Numeric Challenge', subtitle: 'Solve numerical problems', category: 'numerical_challenge', icon: Calculator, accent: 'amber' },
   { title: 'Daily Challenge', subtitle: 'Complete today\'s mission', category: 'physics_quiz', icon: Target, accent: 'violet' },
 ];
 
@@ -113,14 +113,6 @@ export function StudentDashboard({
                   {data.profile.academicYearName} · Level {level} Physics Challenger
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => onSelectCategory('physics_quiz')}
-                className="arena-button-primary inline-flex h-12 items-center justify-center gap-2 rounded-xl px-5 text-sm font-black"
-              >
-                <Gamepad2 className="h-4 w-4" />
-                Quick battle
-              </button>
             </div>
           </div>
 

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
 import express, { type Express, type Response } from 'express';
 import multer from 'multer';
+import path from 'node:path';
 import * as XLSX from '@e965/xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -51,6 +53,7 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
 });
+const questionDiagramDirectory = path.resolve(process.cwd(), 'backend', 'data', 'question-diagrams');
 
 function getUserRecordById(db: DatabaseSync, id: number): AuthUser | null {
   const row = db
@@ -1985,6 +1988,75 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
   );
 
   // ==================== QUESTIONS MANAGEMENT (FACULTY + ADMIN) ====================
+  app.post(
+    '/api/questions/diagram-upload',
+    requireAuth,
+    requireRole(['admin', 'faculty']),
+    upload.single('file'),
+    async (req: AuthenticatedRequest, res) => {
+      const file = req.file;
+      if (req.body.category !== 'numerical_challenge' || !file) {
+        res.status(400).json({ error: 'Choose a diagram image for a numerical challenge question.' });
+        return;
+      }
+
+      const extensionByType: Record<string, string> = {
+        'image/png': 'png',
+        'image/jpeg': 'jpg',
+        'image/webp': 'webp',
+      };
+      const extension = extensionByType[file.mimetype];
+      const isPng =
+        file.mimetype === 'image/png' &&
+        file.buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      const isJpeg =
+        file.mimetype === 'image/jpeg' &&
+        file.buffer.length >= 3 &&
+        file.buffer[0] === 0xff &&
+        file.buffer[1] === 0xd8 &&
+        file.buffer[2] === 0xff;
+      const isWebp =
+        file.mimetype === 'image/webp' &&
+        file.buffer.toString('ascii', 0, 4) === 'RIFF' &&
+        file.buffer.toString('ascii', 8, 12) === 'WEBP';
+      if (
+        !extension ||
+        file.size > 2 * 1024 * 1024 ||
+        !(isPng || isJpeg || isWebp)
+      ) {
+        res.status(400).json({ error: 'Choose a valid PNG, JPEG, or WebP image up to 2 MB.' });
+        return;
+      }
+
+      const fileName = `${crypto.randomUUID()}.${extension}`;
+      try {
+        await mkdir(questionDiagramDirectory, { recursive: true });
+        await writeFile(path.join(questionDiagramDirectory, fileName), file.buffer, { flag: 'wx' });
+      } catch (error) {
+        console.error('Unable to store numerical question diagram:', error);
+        res.status(500).json({ error: 'Unable to store the diagram image.' });
+        return;
+      }
+
+      res.json({ imageUrl: `/api/questions/diagrams/${fileName}` });
+    }
+  );
+
+  app.get('/api/questions/diagrams/:fileName', (req, res) => {
+    const fileName = req.params.fileName;
+    if (!/^[a-f0-9-]{36}\.(png|jpg|webp)$/i.test(fileName)) {
+      res.status(404).end();
+      return;
+    }
+    res.sendFile(fileName, {
+      root: questionDiagramDirectory,
+      headers: {
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  });
+
   app.get('/api/questions', requireAuth, requireRole(['admin', 'faculty']), (req: AuthenticatedRequest, res) => {
     const category = req.query.category ? String(req.query.category) : '';
     const academicYearId = req.query.academicYearId ? Number(req.query.academicYearId) : 0;
@@ -2067,7 +2139,9 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
         JSON.stringify(body.pairs ?? []),
         String(body.explanation || 'Department Physics solution.'),
         JSON.stringify(body.stepByStep ?? []),
-        body.imageUrl ? String(body.imageUrl) : null,
+        body.category === 'numerical_challenge' && body.imageUrl
+          ? String(body.imageUrl).trim() || null
+          : null,
         status,
         user.id,
         status === 'published' ? user.id : null
@@ -3533,6 +3607,7 @@ function mapQuestionAdmin(r: Record<string, unknown>) {
     pairs: JSON.parse(String(r.pairs_json || '[]')),
     explanation: String(r.explanation),
     stepByStep: JSON.parse(String(r.step_by_step_json || '[]')),
+    imageUrl: r.image_url ? String(r.image_url) : undefined,
     status: String(r.status),
     createdByName: r.creator_name ? String(r.creator_name) : 'Department',
     createdAt: String(r.created_at),

@@ -364,7 +364,6 @@ export default function App() {
     return (
       <LoginView
         theme={theme}
-        onToggleTheme={toggleTheme}
         onAuthenticated={handleAuthenticated}
       />
     );
