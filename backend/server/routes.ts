@@ -14,6 +14,7 @@ import {
   recordFailedLogin,
   requireRole,
   signAuthToken,
+  type AuthenticatedRequest,
   verifyPassword,
 } from './auth.ts';
 import {
@@ -2060,11 +2061,15 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
   );
 
   // ==================== QUESTIONS MANAGEMENT (FACULTY + ADMIN) ====================
-  app.get('/api/questions', requireAuth, requireRole(['admin', 'faculty']), (req: AuthenticatedRequest, res) => {
-    const category = req.query.category ? String(req.query.category) : '';
-    const academicYearId = req.query.academicYearId ? Number(req.query.academicYearId) : 0;
-    const unitId = req.query.unitId ? Number(req.query.unitId) : 0;
-    const status = req.query.status ? String(req.query.status) : '';
+  app.get(
+    '/api/questions',
+    requireAuth,
+    requireRole(['admin', 'faculty']),
+    asyncRoute(async (req: AuthenticatedRequest, res) => {
+      const category = req.query.category ? String(req.query.category) : '';
+      const academicYearId = req.query.academicYearId ? Number(req.query.academicYearId) : 0;
+      const unitId = req.query.unitId ? Number(req.query.unitId) : 0;
+      const status = req.query.status ? String(req.query.status) : '';
 
       const clauses: string[] = [];
       const params: SqlParam[] = [];
@@ -2126,29 +2131,33 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
           academic_year_id, unit_id, category, difficulty, subtype, prompt, formula_latex,
           given_values_json, required_quantity, correct_answer, numerical_tolerance, expected_unit,
           options_json, pairs_json, explanation, step_by_step_json, image_url, status, created_by, approved_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        Number(body.academicYearId),
-        Number(body.unitId),
-        String(body.category),
-        String(body.difficulty || 'medium'),
-        body.subtype ? String(body.subtype) : null,
-        String(body.prompt).trim(),
-        body.formulaLatex ? String(body.formulaLatex).trim() : null,
-        JSON.stringify(body.givenValues ?? []),
-        body.requiredQuantity ? String(body.requiredQuantity) : null,
-        String(body.correctAnswer).trim(),
-        Number(body.numericalTolerance ?? 2.0),
-        body.expectedUnit ? String(body.expectedUnit) : null,
-        JSON.stringify(body.options ?? []),
-        JSON.stringify(body.pairs ?? []),
-        String(body.explanation || 'Department Physics solution.'),
-        JSON.stringify(body.stepByStep ?? []),
-        body.imageUrl ? String(body.imageUrl) : null,
-        status,
-        user.id,
-        status === 'published' ? user.id : null
+        ) VALUES (
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+          $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
+        )
+        RETURNING id`,
+        [
+          Number(body.academicYearId),
+          Number(body.unitId),
+          String(body.category),
+          String(body.difficulty || 'medium'),
+          body.subtype ? String(body.subtype) : null,
+          String(body.prompt).trim(),
+          body.formulaLatex ? String(body.formulaLatex).trim() : null,
+          JSON.stringify(body.givenValues ?? []),
+          body.requiredQuantity ? String(body.requiredQuantity) : null,
+          String(body.correctAnswer).trim(),
+          Number(body.numericalTolerance ?? 2.0),
+          body.expectedUnit ? String(body.expectedUnit) : null,
+          JSON.stringify(body.options ?? []),
+          JSON.stringify(body.pairs ?? []),
+          String(body.explanation || 'Department Physics solution.'),
+          JSON.stringify(body.stepByStep ?? []),
+          body.imageUrl ? String(body.imageUrl) : null,
+          status,
+          user.id,
+          status === 'published' ? user.id : null,
+        ]
       );
 
       await writeAuditLog(db, {
