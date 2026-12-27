@@ -288,6 +288,7 @@ function initSchema(db: DatabaseSync): void {
       created_by INTEGER,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
+      target_audience TEXT NOT NULL DEFAULT 'Common',
       FOREIGN KEY (academic_year_id) REFERENCES academic_years(id),
       FOREIGN KEY (unit_id) REFERENCES physics_units(id)
     );
@@ -465,6 +466,9 @@ function initSchema(db: DatabaseSync): void {
   const videoCols = db.prepare(`PRAGMA table_info(videos)`).all() as Array<{ name: string }>;
   if (!videoCols.some((column) => column.name === 'status')) {
     db.exec(`ALTER TABLE videos ADD COLUMN status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published'));`);
+  }
+  if (!videoCols.some((column) => column.name === 'target_audience')) {
+    db.exec(`ALTER TABLE videos ADD COLUMN target_audience TEXT NOT NULL DEFAULT 'Common';`);
   }
 
   // Safe migration for existing SQLite databases created before client_submission_id

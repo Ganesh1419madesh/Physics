@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   Award,
+  AlertTriangle,
   BarChart3,
   Bell,
   BookOpen,
@@ -11,6 +12,7 @@ import {
   Sun,
   Trophy,
   UserRound,
+  Video,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import type { AuthUser } from '../shared/types';
@@ -20,6 +22,7 @@ export type AppSection =
   | 'sound-settings'
   | 'configure'
   | 'question-deck'
+  | 'video-sessions'
   | 'achievements'
   | 'simulations'
   | 'leaderboards'
@@ -42,8 +45,14 @@ interface TopNavProps {
     title: string;
     body: string;
     priority: 'normal' | 'important';
+    targetYearId: number | null;
     targetYearName: string;
     createdAt: string;
+  }>;
+  announcementYearOptions?: Array<{
+    id: number;
+    code: string;
+    name: string;
   }>;
 }
 
@@ -58,9 +67,11 @@ export function TopNav({
   theme,
   onToggleTheme,
   announcements = [],
+  announcementYearOptions = [],
 }: TopNavProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [announcementYearFilter, setAnnouncementYearFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [readAnnouncementIds, setReadAnnouncementIds] = useState<number[]>(() => {
     try {
@@ -91,6 +102,12 @@ export function TopNav({
     }
   }, [readAnnouncementIds, user.userCode]);
 
+  const filteredAnnouncements = announcements.filter(
+    (announcement) =>
+      announcementYearFilter === 'all' ||
+      (announcement.targetYearId != null && String(announcement.targetYearId) === announcementYearFilter) ||
+      announcement.targetYearId == null
+  );
   const unreadCount = announcements.filter((announcement) => !readAnnouncementIds.includes(announcement.id)).length;
   const isDailyEquationSelected = activeSection === 'dashboard' && isDailyEquationActive;
 
@@ -99,6 +116,7 @@ export function TopNav({
     'sound-settings': 'Sound settings',
     configure: 'Quiz setup',
     'question-deck': '2 & 5-mark question deck',
+    'video-sessions': 'Video Session',
     achievements: 'Achievements',
     simulations: 'Physics lab',
     leaderboards: 'Leaderboard',
@@ -165,6 +183,7 @@ export function TopNav({
     { id: 'dashboard' as AppSection, label: 'Dashboard', icon: LayoutDashboard, action: 'navigate' as const },
     { id: 'dashboard' as AppSection, label: 'Daily Equation Challenge', icon: FunctionSquare, action: 'daily-equation' as const },
     { id: 'question-deck' as AppSection, label: '2 & 5-Mark Question Deck', icon: BookOpen, action: 'navigate' as const },
+    { id: 'video-sessions' as AppSection, label: 'Video Session', icon: Video, action: 'navigate' as const },
     { id: 'leaderboards' as AppSection, label: 'Leaderboard', icon: Trophy, action: 'navigate' as const },
     { id: 'achievements' as AppSection, label: 'Achievements', icon: Award, action: 'navigate' as const },
     { id: 'reports' as AppSection, label: 'My Progress', icon: BarChart3, action: 'navigate' as const },
@@ -305,18 +324,44 @@ export function TopNav({
                     </div>
                     {unreadCount > 0 && <button type="button" onClick={markAnnouncementsRead} className="text-[10px] font-semibold text-cyan-300 hover:text-white">Mark all read</button>}
                   </div>
-                  {announcements.length > 0 ? (
+                  <label className="mb-3 block">
+                    <span className="mb-1 block text-[10px] font-semibold text-slate-400">Which year to view?</span>
+                    <select
+                      value={announcementYearFilter}
+                      onChange={(event) => setAnnouncementYearFilter(event.target.value)}
+                      className="w-full rounded-lg border border-white/10 bg-[#171421] px-3 py-2 text-xs text-white"
+                    >
+                      <option value="all">All Academic Years</option>
+                      {announcementYearOptions.map((year) => (
+                        <option key={year.id} value={String(year.id)}>{year.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {filteredAnnouncements.length > 0 ? (
                     <ul className="max-h-80 space-y-2 overflow-y-auto">
-                      {announcements.map((announcement) => {
+                      {filteredAnnouncements.map((announcement) => {
                         const isRead = readAnnouncementIds.includes(announcement.id);
+                        const isImportant = announcement.priority === 'important';
                         return (
-                          <li key={announcement.id} className={`rounded-xl border p-3 ${isRead ? 'border-white/[0.06] bg-white/[0.02]' : 'border-cyan-400/20 bg-cyan-400/[0.05]'}`}>
+                          <li
+                            key={announcement.id}
+                            className={`rounded-xl border p-3 ${
+                              isImportant
+                                ? 'border-emerald-400/70 bg-emerald-500/15 shadow-[0_0_20px_rgba(16,185,129,0.12)]'
+                                : 'border-sky-400/35 bg-sky-400/[0.08]'
+                            } ${isRead ? 'opacity-75' : ''}`}
+                          >
                             <div className="flex items-start justify-between gap-2">
-                              <h3 className="text-xs font-bold">{announcement.title}</h3>
-                              {!isRead && <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400" aria-label="Unread" />}
+                              <div className="flex items-center gap-1.5">
+                                {isImportant && <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
+                                <h3 className={`text-xs font-bold ${isImportant ? 'text-emerald-100' : 'text-sky-100'}`}>{announcement.title}</h3>
+                              </div>
+                              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[8px] font-black uppercase ${isImportant ? 'bg-emerald-500 text-white' : 'bg-sky-500/20 text-sky-300'}`}>
+                                {isImportant ? 'Priority' : 'Normal'}
+                              </span>
                             </div>
                             <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">{announcement.body}</p>
-                            <p className="mt-2 text-[9px] text-slate-500">{announcement.targetYearName} · {announcement.createdAt.slice(0, 10)}{announcement.priority === 'important' ? ' · Important' : ''}</p>
+                            <p className={`mt-2 text-[9px] ${isImportant ? 'text-emerald-300' : 'text-sky-300'}`}>{announcement.targetYearName} · {announcement.createdAt.slice(0, 10)}</p>
                           </li>
                         );
                       })}

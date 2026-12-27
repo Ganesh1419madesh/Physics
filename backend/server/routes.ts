@@ -707,13 +707,13 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
     // Videos & Announcements
     const videos = db
       .prepare(
-        `SELECT v.id, v.title, v.description, v.duration_label, v.video_url, v.topic_tag,
+        `SELECT v.id, v.title, v.description, v.duration_label, v.video_url, v.topic_tag, v.target_audience,
                 pu.name AS unit_name, ay.name AS year_name
          FROM videos v
          JOIN physics_units pu ON pu.id = v.unit_id
          JOIN academic_years ay ON ay.id = v.academic_year_id
          WHERE v.status = 'published'
-         ORDER BY v.id DESC LIMIT 8`
+         ORDER BY v.id DESC`
       )
       .all()
       .map((v: Record<string, unknown>) => ({
@@ -723,13 +723,14 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
         durationLabel: String(v.duration_label),
         videoUrl: String(v.video_url),
         topicTag: String(v.topic_tag),
+        targetAudience: String(v.target_audience ?? 'Common'),
         unitName: String(v.unit_name),
         academicYearName: String(v.year_name),
       }));
 
     const announcements = db
       .prepare(
-        `SELECT a.id, a.title, a.body, a.priority, COALESCE(ay.name, 'All Academic Years') AS target_year_name, a.created_at
+        `SELECT a.id, a.title, a.body, a.priority, a.target_year_id, COALESCE(ay.name, 'All Academic Years') AS target_year_name, a.created_at
          FROM announcements a
          LEFT JOIN academic_years ay ON ay.id = a.target_year_id
          ORDER BY a.id DESC LIMIT 6`
@@ -740,8 +741,17 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
         title: String(a.title),
         body: String(a.body),
         priority: a.priority as 'normal' | 'important',
+        targetYearId: a.target_year_id == null ? null : Number(a.target_year_id),
         targetYearName: String(a.target_year_name),
         createdAt: String(a.created_at),
+      }));
+    const announcementYearOptions = db
+      .prepare('SELECT id, code, name FROM academic_years ORDER BY sort_order ASC, id ASC LIMIT 4')
+      .all()
+      .map((year: Record<string, unknown>) => ({
+        id: Number(year.id),
+        code: String(year.code),
+        name: String(year.name),
       }));
 
     const railQuestions = db
@@ -845,6 +855,7 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       monthlyLeaderboard: queryLeaderboard(db, { scope: 'monthly', currentUserId: user.id }).slice(0, 5),
       videos,
       announcements,
+      announcementYearOptions,
       railQuestions,
     });
   });
@@ -2846,15 +2857,17 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
   });
 
   app.post('/api/admin/videos', requireAuth, requireRole(['admin', 'faculty']), (req: AuthenticatedRequest, res) => {
-    const { academicYearId, unitId, title, description, durationLabel, videoUrl, topicTag } = req.body as Record<string, string>;
+    const { academicYearId, unitId, title, description, durationLabel, videoUrl, topicTag, targetAudience } = req.body as Record<string, string>;
     if (!title || !videoUrl) {
       res.status(400).json({ error: 'Title and video URL are required.' });
       return;
     }
+    const allowedAudiences = ['UG First Year', 'UG Second Year', 'UG Third Year', 'Common'];
+    const audience = allowedAudiences.includes(targetAudience) ? targetAudience : 'Common';
     const r = db
       .prepare(
-        `INSERT INTO videos (academic_year_id, unit_id, title, description, duration_label, video_url, topic_tag, created_by, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft')`
+        `INSERT INTO videos (academic_year_id, unit_id, title, description, duration_label, video_url, topic_tag, created_by, status, target_audience)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)`
       )
       .run(
         Number(academicYearId),
@@ -2864,7 +2877,8 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
         (durationLabel || '12:00').trim(),
         videoUrl.trim(),
         (topicTag || 'Physics').trim(),
-        req.authUser!.id
+        req.authUser!.id,
+        audience
       );
     res.json({ ok: true, id: Number(r.lastInsertRowid) });
   });
