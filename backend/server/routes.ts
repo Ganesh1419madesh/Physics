@@ -33,6 +33,7 @@ import { registerStudyMaterialRoutes } from './studyMaterialRoutes.ts';
 import {
   ALLOWED_QUESTION_COUNTS,
   calculateTimedChallengeScore,
+  COINS_PER_CORRECT_ANSWER,
   computeUpdatedStreak,
   evaluateChallengeAnswer,
   evaluateNumericalAnswer,
@@ -40,9 +41,11 @@ import {
   getKolkataMonthKey,
   getKolkataWeekStartKey,
   getTimedAnswerPoints,
+  NUMERICAL_HINT_COST,
   isValidAdminManagedUserId,
   isValidCollegeUserId,
   isValidDobFormat,
+  NUMERICAL_CHALLENGE_TIMER_OPTIONS,
   shuffleArray,
 } from '../../frontend/src/shared/physicsRules.ts';
 import type {
@@ -3320,6 +3323,7 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         'GET /api/v1/student/dashboard',
         'POST /api/v1/challenges/start',
         'POST /api/v1/challenges/start-daily',
+        'POST /api/v1/challenges/:sessionId/hint',
         'POST /api/v1/challenges/:sessionId/submit',
         'GET /api/v1/offline/pack',
         'POST /api/v1/sync/offline-challenges',
