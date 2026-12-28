@@ -284,16 +284,15 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
           });
           if (supaResult.mode === 'supabase') {
             valid = supaResult.authenticated;
-          } else {
+          }
+          if (!valid) {
             const envAdminPass = process.env.ADMIN_DEFAULT_PASSCODE?.trim();
             if (envAdminPass) {
               const a = Buffer.from(pass);
               const b = Buffer.from(envAdminPass);
               valid = a.length === b.length && crypto.timingSafeEqual(a, b);
-              if (!valid && userRow.password_hash) {
-                valid = verifyPassword(pass, userRow.password_hash);
-              }
-            } else if (userRow.password_hash) {
+            }
+            if (!valid && userRow.password_hash) {
               valid = verifyPassword(pass, userRow.password_hash);
             }
           }
