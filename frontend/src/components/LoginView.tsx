@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import { Eye, EyeOff, Loader2, Lock, User } from 'lucide-react';
+import { Eye, EyeOff, Lock, User } from 'lucide-react';
 import { apiRequest, setAuthToken } from '../api/client';
 import type { AuthUser } from '../shared/types';
+import { AtomicLoader } from './loaders';
 import {
   PhysicsLoginBackground,
   type ParticleBurstEvent,
@@ -305,9 +306,16 @@ export function LoginView({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="physics-btn-electric relative w-full h-11 rounded-xl bg-gradient-to-r from-blue-600 via-cyan-500 to-blue-600 text-white font-semibold text-sm tracking-wide shadow-[0_0_24px_rgba(34,211,238,0.28)] hover:shadow-[0_0_32px_rgba(34,211,238,0.45)] transition-all duration-200 disabled:opacity-60 overflow-hidden cursor-pointer"
+                    className="physics-btn-electric relative flex w-full h-11 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-cyan-500 to-blue-600 text-white font-semibold text-sm tracking-wide shadow-[0_0_24px_rgba(34,211,238,0.28)] hover:shadow-[0_0_32px_rgba(34,211,238,0.45)] transition-all duration-200 disabled:opacity-60 overflow-hidden cursor-pointer"
                   >
-                    {loading ? 'Updating...' : 'Save Password'}
+                    {loading ? (
+                      <>
+                        <AtomicLoader size="sm" label="Updating password" />
+                        <span>Updating...</span>
+                      </>
+                    ) : (
+                      'Save Password'
+                    )}
                   </button>
                 </form>
               </div>
@@ -377,9 +385,16 @@ export function LoginView({
                     <button
                       type="submit"
                       disabled={loading}
-                      className="physics-btn-electric w-full h-11 rounded-xl bg-gradient-to-r from-blue-600 via-cyan-500 to-indigo-600 text-white font-semibold text-sm disabled:opacity-60"
+                      className="physics-btn-electric flex w-full h-11 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-cyan-500 to-indigo-600 text-white font-semibold text-sm disabled:opacity-60"
                     >
-                      {loading ? 'Setting up...' : 'Create Administrator'}
+                      {loading ? (
+                        <>
+                          <AtomicLoader size="sm" label="Creating administrator" />
+                          <span>Setting up...</span>
+                        </>
+                      ) : (
+                        'Create Administrator'
+                      )}
                     </button>
                   </>
                 )}
@@ -495,7 +510,7 @@ export function LoginView({
                   )}
                   {loading ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin text-cyan-100" />
+                      <AtomicLoader size="sm" label="Signing in" />
                       <span>Signing in...</span>
                     </>
                   ) : (

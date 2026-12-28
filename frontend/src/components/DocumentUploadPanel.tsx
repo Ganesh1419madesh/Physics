@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Eye, FilePlus2, FileText, X } from 'lucide-react';
 import { CHALLENGE_CATEGORY_LABELS } from '../shared/physicsRules';
+import { MolecularLoader } from './loaders';
 import type {
   AcademicYear,
   ChallengeCategory,
@@ -328,7 +329,9 @@ export function DocumentUploadPanel({ years, units }: DocumentUploadPanelProps) 
 
             <div className="min-h-0 flex-1 overflow-auto p-4">
               {previewLoading && (
-                <p role="status" className="text-sm text-slate-500">Preparing document preview…</p>
+                <div className="flex flex-col items-center justify-center py-12">
+                  <MolecularLoader size="md" showLabel label="Preparing document preview…" />
+                </div>
               )}
               {previewError && (
                 <p role="alert" className="rounded-lg bg-red-500/10 p-3 text-sm text-red-500">

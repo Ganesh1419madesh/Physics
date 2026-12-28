@@ -10,6 +10,7 @@ import {
   unlockGameAudio,
 } from './GameEffects';
 import { MathText } from './MathText';
+import { EnergyRingLoader } from './loaders';
 import { CHALLENGE_CATEGORY_LABELS, NUMERICAL_HINT_COST } from '../shared/physicsRules';
 import type {
   ChallengeAnswerFeedback,
@@ -1364,8 +1365,17 @@ export function ChallengeArena({
             onClick={handleFinalSubmit}
             className="arena-button-primary inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold disabled:opacity-60"
           >
-            <Send className="w-3.5 h-3.5" />
-            <span>{submitting ? 'Grading on Server...' : 'Submit Challenge'}</span>
+            {submitting ? (
+              <>
+                <EnergyRingLoader size="sm" label="Grading challenge on server" />
+                <span>Grading on Server...</span>
+              </>
+            ) : (
+              <>
+                <Send className="w-3.5 h-3.5" />
+                <span>Submit Challenge</span>
+              </>
+            )}
           </button>
         </div>
       </div>

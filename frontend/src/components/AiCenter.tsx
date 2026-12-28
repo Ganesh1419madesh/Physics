@@ -4,7 +4,6 @@ import {
   Check,
   CircleAlert,
   FileText,
-  LoaderCircle,
   MessageSquareText,
   RefreshCw,
   Send,
@@ -13,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import { AILoader } from './loaders';
 import type { AcademicYear, ChallengeCategory, Difficulty, PhysicsUnit } from '../shared/types';
 
 type AiTab =
@@ -922,23 +922,31 @@ export function AiCenter({ years, units }: { years: AcademicYear[]; units: Physi
         </div>
       </div>
 
-      {isRunning && (
-        <div role="status" className="fixed bottom-5 right-5 z-40 flex items-center gap-3 rounded-xl border border-blue-500/30 bg-white px-4 py-3 shadow-xl dark:bg-[#0D1528]">
-          <LoaderCircle className="h-4 w-4 animate-spin text-blue-500" />
-          <span className="text-sm">AI job {activeJob?.status}…</span>
-          <button
-            type="button"
-            className="ml-2 text-slate-500"
-            onClick={() => {
-              if (!activeJob) return;
-              apiRequest(`/api/admin/ai/jobs/${activeJob.id}`, { method: 'DELETE' })
-                .then(() => setActiveJob({ ...activeJob, status: 'cancelled' }))
-                .catch((cancelError: unknown) => setError(cancelError instanceof Error ? cancelError.message : 'Unable to cancel job.'));
-            }}
-            aria-label="Cancel AI job"
-          >
-            <X className="h-4 w-4" />
-          </button>
+      {(isRunning || busy) && (
+        <div className="fixed bottom-5 right-5 z-40 flex items-start gap-2">
+          <AILoader
+            compact
+            status="loading"
+            progress={
+              typeof activeJob?.result?.progress === 'number'
+                ? activeJob.result.progress
+                : undefined
+            }
+          />
+          {activeJob && isRunning && (
+            <button
+              type="button"
+              className="mt-2 rounded-lg border border-[#C7E04F]/25 bg-[#090907]/95 p-1.5 text-slate-400 hover:text-white"
+              onClick={() => {
+                apiRequest(`/api/admin/ai/jobs/${activeJob.id}`, { method: 'DELETE' })
+                  .then(() => setActiveJob({ ...activeJob, status: 'cancelled' }))
+                  .catch((cancelError: unknown) => setError(cancelError instanceof Error ? cancelError.message : 'Unable to cancel job.'));
+              }}
+              aria-label="Cancel AI job"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
       )}
     </div>

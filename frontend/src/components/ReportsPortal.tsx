@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Chart from 'chart.js/auto';
 import { Download, FileSpreadsheet, FileText } from 'lucide-react';
 import { apiRequest, downloadAuthenticatedFile } from '../api/client';
+import { ReportSkeleton } from './skeletons';
 import { CHALLENGE_CATEGORY_LABELS } from '../shared/physicsRules';
 import type {
   AcademicYear,
@@ -356,7 +357,9 @@ export function ReportsPortal({ user, years, units }: ReportsPortalProps) {
       {/* Detailed Report Table */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-500">Generating report rows...</div>
+          <div className="p-4">
+            <ReportSkeleton />
+          </div>
         ) : rows.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">
             No challenge records match the selected filters.

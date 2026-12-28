@@ -9,14 +9,22 @@ import { FacultyPortal } from './components/FacultyPortal';
 import { GameFeedbackOverlay, GameFeedbackSettings, unlockGameAudio } from './components/GameEffects';
 import { LeaderboardView } from './components/LeaderboardView';
 import { LoginView } from './components/LoginView';
+import { NavigationTransitionOverlay } from './components/NavigationTransitionOverlay';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PhysicsSimulations } from './components/PhysicsSimulations';
 import { QuestionDeck } from './components/QuestionDeck';
 import { ReportsPortal } from './components/ReportsPortal';
+import {
+  DashboardSkeleton,
+  FormulaBookSkeleton,
+  ProfileSkeleton,
+  QuizSkeleton,
+} from './components/skeletons';
 import { StudentDashboard } from './components/StudentDashboard';
 import { TopNav, type AppSection } from './components/TopNav';
 import { VideoSessions } from './components/VideoSessions';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { useSectionNavigation } from './hooks/useSectionNavigation';
 import {
   buildOfflineChallengeSession,
   enqueueOutboxUnique,
@@ -72,8 +80,37 @@ export default function App() {
 
   const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
 
+  const SECTION_LABELS: Record<AppSection, string> = {
+    dashboard: 'Dashboard',
+    'sound-settings': 'Sound Settings',
+    configure: 'Quiz Setup',
+    'question-deck': 'Question Deck',
+    'video-sessions': 'Video Sessions',
+    achievements: 'Achievements',
+    simulations: 'Formula Book & Lab',
+    leaderboards: 'Leaderboard',
+    reports: 'Reports & Progress',
+    faculty: 'Faculty Portal',
+    admin: 'Admin Portal',
+  };
+
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [section, setSection] = useState<AppSection>('dashboard');
+  const {
+    section,
+    transitioning,
+    destinationName,
+    navigationError,
+    clearNavigationError,
+    navigateTo,
+    setImmediateSection,
+  } = useSectionNavigation<AppSection>({
+    initialSection: 'dashboard',
+    getLabel: (target, customTitle) => customTitle || SECTION_LABELS[target] || 'Physics Arena',
+    onBeforeNavigate: () => {
+      setActiveSession(null);
+      setChallengeResult(null);
+    },
+  });
   const [years, setYears] = useState<AcademicYear[]>([]);
   const [units, setUnits] = useState<PhysicsUnit[]>([]);
   const [challengeSettings, setChallengeSettings] = useState<{
@@ -97,13 +134,14 @@ export default function App() {
   const [challengeError, setChallengeError] = useState('');
 
   const selectChallengeCategory = (category: ChallengeCategory, title?: string) => {
+    const resolvedTitle = title ?? CHALLENGE_CATEGORY_LABELS[category];
     setSelectedCategory(category);
-    setSelectedCategoryTitle(title ?? CHALLENGE_CATEGORY_LABELS[category]);
+    setSelectedCategoryTitle(resolvedTitle);
     setSelectedChallengeMode(title === 'Formula Challenge' ? 'formula' : undefined);
     setChallengeError('');
     setActiveSession(null);
     setChallengeResult(null);
-    setSection('configure');
+    navigateTo('configure', { customTitle: resolvedTitle });
   };
 
   const isOnline = useOnlineStatus();
@@ -206,7 +244,7 @@ export default function App() {
         : authUser.role === 'faculty'
         ? 'faculty'
         : 'dashboard';
-    setSection(defaultSection);
+    setImmediateSection(defaultSection);
     setActiveSession(null);
     setChallengeResult(null);
     await loadAcademicsAndDashboard(authUser);
@@ -409,7 +447,7 @@ export default function App() {
     );
   }
 
-  const dashboardDataFallback = dashboardError ? (
+  const renderDashboardError = () => (
     <div className="mx-auto max-w-7xl px-6 py-12">
       <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/[0.08] p-6 text-sm text-red-300">
         <div className="font-black">Dashboard unavailable</div>
@@ -419,16 +457,11 @@ export default function App() {
         </button>
       </div>
     </div>
-  ) : (
-    <div className="mx-auto max-w-7xl px-6 py-12">
-      <div className="space-y-4" aria-label="Loading student dashboard">
-        <div className="h-36 animate-pulse rounded-[24px] bg-white/[0.04]" />
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {[0, 1, 2, 3].map((item) => <div key={item} className="h-24 animate-pulse rounded-[20px] bg-white/[0.04]" />)}
-        </div>
-      </div>
-    </div>
   );
+
+  const dashboardDataFallback = dashboardError ? renderDashboardError() : <DashboardSkeleton />;
+  const questionDeckFallback = dashboardError ? renderDashboardError() : <FormulaBookSkeleton />;
+  const achievementsFallback = dashboardError ? renderDashboardError() : <ProfileSkeleton />;
 
   return (
     <div className={`${theme === 'dark' ? 'dark' : 'theme-light'} min-h-screen scientific-grid bg-[#09090F] text-slate-100 flex flex-col`}>
@@ -442,9 +475,7 @@ export default function App() {
         announcements={dashboardData?.announcements}
         announcementYearOptions={dashboardData?.announcementYearOptions}
         onNavigate={(next) => {
-          setActiveSession(null);
-          setChallengeResult(null);
-          setSection(next);
+          navigateTo(next);
         }}
         onStartDaily={startDailyChallenge}
         onSelectCategory={(category) => selectChallengeCategory(category)}
@@ -473,11 +504,11 @@ export default function App() {
             result={challengeResult}
             onBackToDashboard={() => {
               setChallengeResult(null);
-              setSection('dashboard');
+              navigateTo('dashboard');
             }}
             onPlayAgain={() => {
               setChallengeResult(null);
-              setSection('configure');
+              navigateTo('configure');
             }}
           />
         ) : section === 'dashboard' && user.role === 'student' ? (
@@ -490,7 +521,7 @@ export default function App() {
               onToggleTheme={toggleTheme}
               onSelectCategory={selectChallengeCategory}
               onStartDaily={startDailyChallenge}
-              onNavigate={setSection}
+              onNavigate={(next) => navigateTo(next)}
               offlinePack={offlinePack}
               pendingSyncCount={offlineOutbox.length}
               offlineBusy={offlineBusy}
@@ -511,20 +542,22 @@ export default function App() {
             permittedSettings={challengeSettings}
             loading={challengeBusy}
             error={challengeError}
-            onBack={() => setSection(user.role === 'student' ? 'dashboard' : user.role)}
+            onBack={() => navigateTo(user.role === 'student' ? 'dashboard' : user.role)}
             onStart={startConfiguredChallenge}
           />
+        ) : challengeBusy && !activeSession ? (
+          <QuizSkeleton />
         ) : section === 'sound-settings' && user.role === 'student' ? (
           <section className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8" aria-labelledby="sound-settings-heading">
             <h1 id="sound-settings-heading" className="mb-5 font-display text-2xl font-black text-white">Sound settings</h1>
             <GameFeedbackSettings />
           </section>
         ) : section === 'question-deck' && user.role === 'student' ? (
-          dashboardData ? <QuestionDeck questions={dashboardData.railQuestions} /> : dashboardDataFallback
+          dashboardData ? <QuestionDeck questions={dashboardData.railQuestions} /> : questionDeckFallback
         ) : section === 'video-sessions' && user.role === 'student' ? (
           dashboardData ? <VideoSessions videos={dashboardData.videos} defaultYear={dashboardData.profile.academicYearName} /> : dashboardDataFallback
         ) : section === 'achievements' && user.role === 'student' ? (
-          dashboardData ? <AchievementsView achievements={dashboardData.achievements} /> : dashboardDataFallback
+          dashboardData ? <AchievementsView achievements={dashboardData.achievements} /> : achievementsFallback
         ) : section === 'simulations' ? (
           <PhysicsSimulations
             onLaunchRelatedChallenge={(cat) => selectChallengeCategory(cat)}
@@ -555,6 +588,12 @@ export default function App() {
       </main>
       <OfflineIndicator pendingCount={offlineOutbox.length} />
       <GameFeedbackOverlay />
+      <NavigationTransitionOverlay
+        visible={transitioning}
+        destinationName={destinationName}
+        error={navigationError}
+        onDismissError={clearNavigationError}
+      />
     </div>
   );
 }

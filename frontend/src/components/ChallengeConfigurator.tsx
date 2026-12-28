@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Play } from 'lucide-react';
+import { EquationLoader, ParticleCollisionLoader } from './loaders';
 import {
   ALLOWED_QUESTION_COUNTS,
   CHALLENGE_CATEGORY_LABELS,
@@ -275,9 +276,23 @@ export function ChallengeConfigurator({
             }
             className="arena-button-primary w-full py-3 px-4 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
           >
-            <Play className="w-4 h-4" />
-            <span>{loading ? 'Preparing Questions...' : 'Start Challenge'}</span>
+            {loading ? (
+              <>
+                <ParticleCollisionLoader size="sm" label="Preparing questions" />
+                <span>Preparing Questions...</span>
+              </>
+            ) : (
+              <>
+                <Play className="w-4 h-4" />
+                <span>Start Challenge</span>
+              </>
+            )}
           </button>
+          {loading && (
+            <div className="flex justify-center pt-1">
+              <EquationLoader size="sm" label="Generating physics challenge" />
+            </div>
+          )}
         </aside>
       </div>
     </div>

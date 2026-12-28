@@ -1461,3 +1461,318 @@ body {
   }
 }
 
+/* ============================================================================
+   Physics Arena — Premium Animated Loading System
+   Theme: #090907 (bg) | #16180D (surface) | #C7E04F (accent)
+   ============================================================================ */
+
+:root {
+  --pa-load-bg: #090907;
+  --pa-load-surface: #16180D;
+  --pa-load-accent: #C7E04F;
+  --pa-load-text: #F5F6F0;
+  --pa-load-muted: #9CA3AF;
+}
+
+@keyframes pa-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pa-orbit-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes pa-nucleus-pulse {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+}
+
+@keyframes pa-collide-left {
+  0% {
+    transform: translate3d(-26px, 0, 0) scale(0.9);
+    opacity: 0.4;
+  }
+  42% {
+    transform: translate3d(0, 0, 0) scale(1.15);
+    opacity: 1;
+  }
+  55%, 100% {
+    transform: translate3d(0, 0, 0) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes pa-collide-right {
+  0% {
+    transform: translate3d(26px, 0, 0) scale(0.9);
+    opacity: 0.4;
+  }
+  42% {
+    transform: translate3d(0, 0, 0) scale(1.15);
+    opacity: 1;
+  }
+  55%, 100% {
+    transform: translate3d(0, 0, 0) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes pa-collision-flash {
+  0%, 38% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  46% {
+    transform: scale(1.35);
+    opacity: 1;
+  }
+  85%, 100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+@keyframes pa-scatter-ne {
+  0%, 42% {
+    transform: translate3d(0, 0, 0) scale(0);
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(6px, -6px, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(22px, -20px, 0) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes pa-scatter-nw {
+  0%, 42% {
+    transform: translate3d(0, 0, 0) scale(0);
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(-6px, -6px, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(-22px, -20px, 0) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes pa-scatter-se {
+  0%, 42% {
+    transform: translate3d(0, 0, 0) scale(0);
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(6px, 6px, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(22px, 20px, 0) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes pa-scatter-sw {
+  0%, 42% {
+    transform: translate3d(0, 0, 0) scale(0);
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(-6px, 6px, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(-22px, 20px, 0) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes pa-wave-shift {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes pa-equation-cycle {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.95);
+  }
+  18%, 82% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.97);
+  }
+}
+
+@keyframes pa-ai-wave-bar {
+  0%, 100% {
+    transform: scaleY(0.35);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes pa-skeleton-shimmer {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes pa-transition-fade-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.pa-orbit-cw {
+  animation: pa-orbit-spin 2.8s linear infinite;
+  transform-origin: center;
+}
+
+.pa-orbit-ccw {
+  animation: pa-orbit-spin-reverse 3.6s linear infinite;
+  transform-origin: center;
+}
+
+.pa-orbit-slow {
+  animation: pa-orbit-spin 4.4s linear infinite;
+  transform-origin: center;
+}
+
+.pa-nucleus-pulse {
+  animation: pa-nucleus-pulse 1.9s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.pa-collide-left {
+  animation: pa-collide-left 1.6s cubic-bezier(0.35, 0.05, 0.65, 0.95) infinite;
+}
+
+.pa-collide-right {
+  animation: pa-collide-right 1.6s cubic-bezier(0.35, 0.05, 0.65, 0.95) infinite;
+}
+
+.pa-collision-flash {
+  animation: pa-collision-flash 1.6s ease-out infinite;
+  transform-origin: center;
+}
+
+.pa-scatter-ne { animation: pa-scatter-ne 1.6s ease-out infinite; }
+.pa-scatter-nw { animation: pa-scatter-nw 1.6s ease-out infinite; }
+.pa-scatter-se { animation: pa-scatter-se 1.6s ease-out infinite; }
+.pa-scatter-sw { animation: pa-scatter-sw 1.6s ease-out infinite; }
+
+.pa-wave-track {
+  animation: pa-wave-shift 2.2s linear infinite;
+  will-change: transform;
+}
+
+.pa-wave-track-slow {
+  animation: pa-wave-shift 3.4s linear infinite reverse;
+  will-change: transform;
+}
+
+.pa-equation-cycle {
+  animation: pa-equation-cycle 2.2s ease-in-out infinite;
+}
+
+.pa-ai-wave-bar {
+  animation: pa-ai-wave-bar 1.15s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.pa-skeleton-surface {
+  position: relative;
+  overflow: hidden;
+  background-color: #16180D;
+  border: 1px solid rgba(199, 224, 79, 0.09);
+}
+
+.pa-skeleton-surface::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(199, 224, 79, 0.04) 35%,
+    rgba(199, 224, 79, 0.14) 50%,
+    rgba(199, 224, 79, 0.04) 65%,
+    transparent 100%
+  );
+  animation: pa-skeleton-shimmer 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+}
+
+.pa-transition-overlay {
+  animation: pa-transition-fade-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pa-orbit-cw,
+  .pa-orbit-ccw,
+  .pa-orbit-slow,
+  .pa-nucleus-pulse,
+  .pa-collide-left,
+  .pa-collide-right,
+  .pa-collision-flash,
+  .pa-scatter-ne,
+  .pa-scatter-nw,
+  .pa-scatter-se,
+  .pa-scatter-sw,
+  .pa-wave-track,
+  .pa-wave-track-slow,
+  .pa-equation-cycle,
+  .pa-ai-wave-bar,
+  .pa-transition-overlay {
+    animation: none !important;
+  }
+
+  .pa-skeleton-surface::after {
+    animation: none !important;
+    opacity: 0.25;
+    transform: none !important;
+  }
+}
+
+

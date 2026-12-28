@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Trophy } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import { LeaderboardSkeleton } from './skeletons';
 import type { AcademicYear, LeaderboardEntry, PhysicsUnit } from '../shared/types';
 
 interface LeaderboardViewProps {
@@ -107,7 +108,7 @@ export function LeaderboardView({ years, units }: LeaderboardViewProps) {
       {/* Leaderboard Table */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-500">Loading leaderboard standings...</div>
+          <LeaderboardSkeleton />
         ) : entries.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">
             No completed challenges recorded for this filter yet.
