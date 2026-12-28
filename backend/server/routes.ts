@@ -697,7 +697,9 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         };
       });
 
-      const videoRows = await db.query<Record<string, unknown>>(
+    // Videos & Announcements
+    const videos = db
+      .prepare(
         `SELECT v.id, v.title, v.description, v.duration_label, v.video_url, v.topic_tag,
                 pu.name AS unit_name, ay.name AS year_name
          FROM videos v
@@ -705,21 +707,23 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
          JOIN academic_years ay ON ay.id = v.academic_year_id
          WHERE v.status = 'published'
          ORDER BY v.id DESC LIMIT 8`
-      );
-      const videos = videoRows.map((v) => ({
+      )
+      .all()
+      .map((v: Record<string, unknown>) => ({
         id: Number(v.id),
         title: String(v.title),
         description: String(v.description),
         durationLabel: String(v.duration_label),
         videoUrl: String(v.video_url),
         topicTag: String(v.topic_tag),
+        targetAudience: String(v.target_audience ?? 'Common'),
         unitName: String(v.unit_name),
         academicYearName: String(v.year_name),
       }));
 
-      const announcementRows = await db.query<Record<string, unknown>>(
-        `SELECT a.id, a.title, a.body, a.priority,
-                COALESCE(ay.name, 'All Academic Years') AS target_year_name, a.created_at
+    const announcements = db
+      .prepare(
+        `SELECT a.id, a.title, a.body, a.priority, COALESCE(ay.name, 'All Academic Years') AS target_year_name, a.created_at
          FROM announcements a
          LEFT JOIN academic_years ay ON ay.id = a.target_year_id
          ORDER BY a.id DESC LIMIT 6`
@@ -729,8 +733,17 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         title: String(a.title),
         body: String(a.body),
         priority: a.priority as 'normal' | 'important',
+        targetYearId: a.target_year_id == null ? null : Number(a.target_year_id),
         targetYearName: String(a.target_year_name),
         createdAt: String(a.created_at),
+      }));
+    const announcementYearOptions = db
+      .prepare('SELECT id, code, name FROM academic_years ORDER BY sort_order ASC, id ASC LIMIT 4')
+      .all()
+      .map((year: Record<string, unknown>) => ({
+        id: Number(year.id),
+        code: String(year.code),
+        name: String(year.name),
       }));
 
       const railRows = await db.query<Record<string, unknown>>(
@@ -792,58 +805,51 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
           }))
         : [];
 
-      const [weeklyLeaderboard, monthlyLeaderboard] = await Promise.all([
-        queryLeaderboard(db, { scope: 'weekly', currentUserId: user.id }),
-        queryLeaderboard(db, { scope: 'monthly', currentUserId: user.id }),
-      ]);
-
-      res.json({
-        profile: {
-          name: user.name,
-          registerNumber: user.registerNumber ?? 'N/A',
-          userCode: user.userCode,
-          academicYearId: user.academicYearId ?? 1,
-          academicYearName: user.academicYearName ?? 'UG First Year',
-          totalPoints: Number(profileRow?.total_points ?? 0),
-          todayPoints: Number(todayPtsRow?.pts ?? 0),
-          weeklyPoints: Number(weeklyPtsRow?.pts ?? 0),
-          monthlyPoints: Number(monthlyPtsRow?.pts ?? 0),
-          completedChallenges: Number(profileRow?.total_challenges ?? 0),
-          accuracyPct,
-          leaderboardRank: myRankEntry?.rank ?? 1,
-          currentStreak: Number(profileRow?.current_streak ?? 0),
-          longestStreak: Number(profileRow?.longest_streak ?? 0),
+    res.json({
+      profile: {
+        name: user.name,
+        registerNumber: user.registerNumber ?? 'N/A',
+        userCode: user.userCode,
+        academicYearId: user.academicYearId ?? 1,
+        academicYearName: user.academicYearName ?? 'UG First Year',
+        totalPoints: Number(profileRow?.total_points ?? 0),
+        todayPoints: todayPts,
+        weeklyPoints: weeklyPts,
+        monthlyPoints: monthlyPts,
+        completedChallenges: Number(profileRow?.total_challenges ?? 0),
+        accuracyPct,
+        leaderboardRank: myRankEntry?.rank ?? 1,
+        currentStreak: Number(profileRow?.current_streak ?? 0),
+        longestStreak: Number(profileRow?.longest_streak ?? 0),
+      },
+      categoryStreaks,
+      achievements,
+      daily: {
+        kolkataDate: todayKey,
+        items: dailyItems,
+        equationOfTheDay: {
+          title: eqOfDay.title || 'Equation of the Day',
+          formulaLatex: eqOfDay.formulaLatex || 'E^2 = (pc)^2 + (m_0 c^2)^2',
+          meaning: eqOfDay.questionPreview || 'Relativistic energy-momentum invariant relation.',
+          unitName: user.academicYearName ?? 'Department Core',
         },
-        categoryStreaks,
-        achievements,
-        daily: {
-          kolkataDate: todayKey,
-          items: dailyItems,
-          equationOfTheDay: {
-            title: eqOfDay.title || 'Equation of the Day',
-            formulaLatex: eqOfDay.formulaLatex || 'E^2 = (pc)^2 + (m_0 c^2)^2',
-            meaning: eqOfDay.questionPreview || 'Relativistic energy-momentum invariant relation.',
-            unitName: user.academicYearName ?? 'Department Core',
-          },
-          animationOfTheDay: {
-            simId: 'projectile',
-            title: 'Projectile Motion Lab',
-            subtitle:
-              'Explore parabolic trajectory, horizontal range R, and launch angle optimization.',
-            formulaLatex: 'R = \\frac{v_0^2 \\sin(2\\theta)}{g}',
-          },
+        animationOfTheDay: {
+          simId: 'projectile',
+          title: 'Projectile Motion Lab',
+          subtitle: 'Explore parabolic trajectory, horizontal range R, and launch angle optimization.',
+          formulaLatex: 'R = \\frac{v_0^2 \\sin(2\\theta)}{g}',
         },
-        recentChallenges,
-        aiRecommendations,
-        studyMaterials,
-        weeklyLeaderboard: weeklyLeaderboard.slice(0, 5),
-        monthlyLeaderboard: monthlyLeaderboard.slice(0, 5),
-        videos,
-        announcements,
-        railQuestions,
-      });
-    })
-  );
+      },
+      recentChallenges,
+      aiRecommendations,
+      studyMaterials,
+      weeklyLeaderboard: queryLeaderboard(db, { scope: 'weekly', currentUserId: user.id }).slice(0, 5),
+      monthlyLeaderboard: queryLeaderboard(db, { scope: 'monthly', currentUserId: user.id }).slice(0, 5),
+      videos,
+      announcements,
+      railQuestions,
+    });
+  });
 
   app.get(
     '/api/student/simulations/progress',
@@ -2972,32 +2978,26 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
     })
   );
 
-  app.post(
-    '/api/admin/videos',
-    requireAuth,
-    requireRole(['admin', 'faculty']),
-    asyncRoute(async (req, res) => {
-      const { academicYearId, unitId, title, description, durationLabel, videoUrl, topicTag } =
-        req.body as Record<string, string>;
-      if (!title || !videoUrl) {
-        res.status(400).json({ error: 'Title and video URL are required.' });
-        return;
-      }
-      const id = await db.insertReturningId(
-        `INSERT INTO videos
-           (academic_year_id, unit_id, title, description, duration_label, video_url, topic_tag, created_by, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft')
-         RETURNING id`,
-        [
-          Number(academicYearId),
-          Number(unitId),
-          title.trim(),
-          (description || '').trim(),
-          (durationLabel || '12:00').trim(),
-          videoUrl.trim(),
-          (topicTag || 'Physics').trim(),
-          req.authUser!.id,
-        ]
+  app.post('/api/admin/videos', requireAuth, requireRole(['admin', 'faculty']), (req: AuthenticatedRequest, res) => {
+    const { academicYearId, unitId, title, description, durationLabel, videoUrl, topicTag } = req.body as Record<string, string>;
+    if (!title || !videoUrl) {
+      res.status(400).json({ error: 'Title and video URL are required.' });
+      return;
+    }
+    const r = db
+      .prepare(
+        `INSERT INTO videos (academic_year_id, unit_id, title, description, duration_label, video_url, topic_tag, created_by, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft')`
+      )
+      .run(
+        Number(academicYearId),
+        Number(unitId),
+        title.trim(),
+        (description || '').trim(),
+        (durationLabel || '12:00').trim(),
+        videoUrl.trim(),
+        (topicTag || 'Physics').trim(),
+        req.authUser!.id
       );
       res.json({ ok: true, id });
     })

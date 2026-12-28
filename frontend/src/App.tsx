@@ -15,6 +15,7 @@ import { QuestionDeck } from './components/QuestionDeck';
 import { ReportsPortal } from './components/ReportsPortal';
 import { StudentDashboard } from './components/StudentDashboard';
 import { TopNav, type AppSection } from './components/TopNav';
+import { VideoSessions } from './components/VideoSessions';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   buildOfflineChallengeSession,
@@ -439,6 +440,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         announcements={dashboardData?.announcements}
+        announcementYearOptions={dashboardData?.announcementYearOptions}
         onNavigate={(next) => {
           setActiveSession(null);
           setChallengeResult(null);
@@ -519,6 +521,8 @@ export default function App() {
           </section>
         ) : section === 'question-deck' && user.role === 'student' ? (
           dashboardData ? <QuestionDeck questions={dashboardData.railQuestions} /> : dashboardDataFallback
+        ) : section === 'video-sessions' && user.role === 'student' ? (
+          dashboardData ? <VideoSessions videos={dashboardData.videos} defaultYear={dashboardData.profile.academicYearName} /> : dashboardDataFallback
         ) : section === 'achievements' && user.role === 'student' ? (
           dashboardData ? <AchievementsView achievements={dashboardData.achievements} /> : dashboardDataFallback
         ) : section === 'simulations' ? (

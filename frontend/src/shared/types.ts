@@ -321,6 +321,7 @@ export interface StudentDashboardData {
     durationLabel: string;
     videoUrl: string;
     topicTag: string;
+    targetAudience: string;
     unitName: string;
     academicYearName: string;
   }>;
@@ -329,8 +330,14 @@ export interface StudentDashboardData {
     title: string;
     body: string;
     priority: 'normal' | 'important';
+    targetYearId: number | null;
     targetYearName: string;
     createdAt: string;
+  }>;
+  announcementYearOptions: Array<{
+    id: number;
+    code: string;
+    name: string;
   }>;
   railQuestions: Array<{
     id: number;

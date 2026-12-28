@@ -168,12 +168,14 @@ export function AdminPortal({
   const [vidUrl, setVidUrl] = useState('');
   const [vidDesc, setVidDesc] = useState('');
   const [vidUnitId, setVidUnitId] = useState<number>(units[0]?.id ?? 1);
+  const [vidTargetAudience, setVidTargetAudience] = useState<string>('Common');
 
   // Announcements
   const [announcements, setAnnouncements] = useState<Array<Record<string, unknown>>>([]);
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
   const [annPriority, setAnnPriority] = useState<'normal' | 'important'>('normal');
+  const [annTargetYearId, setAnnTargetYearId] = useState<number | null>(null);
 
   // Faculty
   const [facultyList, setFacultyList] = useState<Array<Record<string, unknown>>>([]);
@@ -1308,6 +1310,7 @@ export function AdminPortal({
                     description: vidDesc,
                     videoUrl: vidUrl,
                     topicTag: unitObj.name,
+                    targetAudience: vidTargetAudience,
                   }),
                 });
                 setVidTitle('');
@@ -1317,25 +1320,47 @@ export function AdminPortal({
               }}
               className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs"
             >
+              <label className="sm:col-span-2 flex flex-col gap-1">
+                <span className="font-semibold">To (Student Year)</span>
+                <div className="flex flex-wrap gap-2" aria-label="Select student year">
+                  {['UG First Year', 'UG Second Year', 'UG Third Year', 'Common'].map((year) => (
+                    <button
+                      key={year}
+                      type="button"
+                      onClick={() => setVidTargetAudience(year)}
+                      className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
+                        vidTargetAudience === year
+                          ? 'bg-violet-600 text-white'
+                          : 'border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {year}
+                    </button>
+                  ))}
+                </div>
+              </label>
+              <label className="sm:col-span-2 flex flex-col gap-1">
+                <span className="font-semibold">Unit</span>
+                <select
+                  value={vidUnitId}
+                  onChange={(e) => setVidUnitId(Number(e.target.value))}
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                >
+                  {units.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      Unit {u.unitNumber}: {u.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <input
                 type="text"
                 required
                 value={vidTitle}
                 onChange={(e) => setVidTitle(e.target.value)}
                 placeholder="Video Lecture Title"
-                className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                className="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
               />
-              <select
-                value={vidUnitId}
-                onChange={(e) => setVidUnitId(Number(e.target.value))}
-                className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
-              >
-                {units.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    Unit {u.unitNumber}: {u.name}
-                  </option>
-                ))}
-              </select>
               <input
                 type="url"
                 required
@@ -1366,6 +1391,9 @@ export function AdminPortal({
                     <div className="font-semibold">{String(v.title)}</div>
                     <div className="text-slate-500">
                       {String(v.year_name)} · {String(v.unit_name)}
+                    </div>
+                    <div className="mt-1 text-slate-500">
+                      To: {String(v.target_audience ?? 'Common')}
                     </div>
                     <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${v.status === 'published' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
                       {String(v.status ?? 'draft')}
@@ -1531,11 +1559,13 @@ export function AdminPortal({
                   body: JSON.stringify({
                     title: annTitle,
                     body: annBody,
+                    targetYearId: annTargetYearId,
                     priority: annPriority,
                   }),
                 });
                 setAnnTitle('');
                 setAnnBody('');
+                setAnnTargetYearId(null);
                 loadModuleData('announcements');
               }}
               className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-5 space-y-3 text-xs"
@@ -1556,15 +1586,33 @@ export function AdminPortal({
                 placeholder="Announcement details..."
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
               />
-              <div className="flex items-center justify-between">
-                <select
-                  value={annPriority}
-                  onChange={(e) => setAnnPriority(e.target.value as 'normal' | 'important')}
-                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
-                >
-                  <option value="normal">Normal Notice</option>
-                  <option value="important">Important Priority</option>
-                </select>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    aria-label="Announcement year"
+                    value={annTargetYearId ?? ''}
+                    onChange={(e) => setAnnTargetYearId(e.target.value ? Number(e.target.value) : null)}
+                    className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                  >
+                    <option value="">All Academic Years</option>
+                    {years.slice(0, 4).map((year) => (
+                      <option key={year.id} value={year.id}>{year.name}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Announcement priority"
+                    value={annPriority}
+                    onChange={(e) => setAnnPriority(e.target.value as 'normal' | 'important')}
+                    className={`px-3 py-2 rounded-lg border font-semibold ${
+                      annPriority === 'important'
+                        ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                        : 'border-sky-400 bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
+                    }`}
+                  >
+                    <option value="normal">Normal Notice</option>
+                    <option value="important">Important Priority</option>
+                  </select>
+                </div>
                 <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 text-white font-semibold">
                   Publish Announcement
                 </button>
