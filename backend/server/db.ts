@@ -288,7 +288,6 @@ function initSchema(db: DatabaseSync): void {
       created_by INTEGER,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
-      target_audience TEXT NOT NULL DEFAULT 'Common',
       FOREIGN KEY (academic_year_id) REFERENCES academic_years(id),
       FOREIGN KEY (unit_id) REFERENCES physics_units(id)
     );
@@ -467,9 +466,6 @@ function initSchema(db: DatabaseSync): void {
   if (!videoCols.some((column) => column.name === 'status')) {
     db.exec(`ALTER TABLE videos ADD COLUMN status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published'));`);
   }
-  if (!videoCols.some((column) => column.name === 'target_audience')) {
-    db.exec(`ALTER TABLE videos ADD COLUMN target_audience TEXT NOT NULL DEFAULT 'Common';`);
-  }
 
   // Safe migration for existing SQLite databases created before client_submission_id
   const sessionCols = db.prepare(`PRAGMA table_info(challenge_sessions)`).all() as Array<{ name: string }>;
@@ -551,8 +547,8 @@ function initSchema(db: DatabaseSync): void {
   }
 }
 
-export function writeAuditLog(
-  db: DatabaseSync,
+export async function writeAuditLog(
+  db: DbClient,
   entry: {
     userId?: number | null;
     action: string;
@@ -561,16 +557,57 @@ export function writeAuditLog(
     details?: string;
     ipAddress?: string;
   }
-): void {
-  db.prepare(
+): Promise<void> {
+  await db.execute(
     `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(
-    entry.userId ?? null,
-    entry.action,
-    entry.entityType,
-    entry.entityId != null ? String(entry.entityId) : null,
-    entry.details ?? '',
-    entry.ipAddress ?? ''
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [
+      entry.userId ?? null,
+      entry.action,
+      entry.entityType,
+      entry.entityId != null ? String(entry.entityId) : null,
+      entry.details ?? '',
+      entry.ipAddress ?? '',
+    ]
   );
+}
+
+/**
+ * Helper to fetch a full AuthUser record from PostgreSQL.
+ */
+export async function getAuthUserById(db: DbClient, id: number): Promise<AuthUser | null> {
+  const row = await db.queryOne<Record<string, unknown>>(
+    `SELECT u.id, u.user_code, u.name, u.email, u.role, u.must_change_password, u.is_active,
+            sp.register_number, sp.academic_year_id, ay.name AS academic_year_name,
+            COALESCE(fp.department, sp.department) AS department,
+            fp.designation, fp.assigned_year_ids_json, fp.assigned_unit_ids_json
+     FROM users u
+     LEFT JOIN student_profiles sp ON sp.user_id = u.id
+     LEFT JOIN academic_years ay ON ay.id = sp.academic_year_id
+     LEFT JOIN faculty_profiles fp ON fp.user_id = u.id
+     WHERE u.id = $1 AND u.is_active = 1`,
+    [id]
+  );
+
+  if (!row) return null;
+
+  return {
+    id: Number(row.id),
+    userCode: String(row.user_code),
+    name: String(row.name),
+    email: String(row.email),
+    role: row.role as AuthUser['role'],
+    mustChangePassword: Boolean(row.must_change_password),
+    registerNumber: row.register_number ? String(row.register_number) : undefined,
+    academicYearId: row.academic_year_id ? Number(row.academic_year_id) : undefined,
+    academicYearName: row.academic_year_name ? String(row.academic_year_name) : undefined,
+    department: row.department ? String(row.department) : undefined,
+    designation: row.designation ? String(row.designation) : undefined,
+    assignedYearIds: row.assigned_year_ids_json
+      ? (JSON.parse(String(row.assigned_year_ids_json)) as number[])
+      : undefined,
+    assignedUnitIds: row.assigned_unit_ids_json
+      ? (JSON.parse(String(row.assigned_unit_ids_json)) as number[])
+      : undefined,
+  };
 }

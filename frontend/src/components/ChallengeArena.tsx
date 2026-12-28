@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import gsap from 'gsap';
-import { Calculator, ChevronLeft, Clock, HelpCircle, Send } from 'lucide-react';
+import { Calculator, ChevronLeft, Clock, Download, HelpCircle, Pencil, Save, Send, Type } from 'lucide-react';
 import {
   CorrectAnswerAnimation,
   GameSoundToggle,
@@ -10,12 +10,19 @@ import {
   unlockGameAudio,
 } from './GameEffects';
 import { MathText } from './MathText';
-import { CHALLENGE_CATEGORY_LABELS } from '../shared/physicsRules';
-import type { ChallengeAnswerFeedback, ChallengeSessionStartResponse } from '../shared/types';
+import { CHALLENGE_CATEGORY_LABELS, NUMERICAL_HINT_COST } from '../shared/physicsRules';
+import type {
+  ChallengeAnswerFeedback,
+  ChallengeMode,
+  ChallengeQuestionClient,
+  ChallengeSessionStartResponse,
+} from '../shared/types';
 import { apiRequest } from '../api/client';
 
 interface ChallengeArenaProps {
   session: ChallengeSessionStartResponse;
+  challengeMode?: ChallengeMode;
+  onPurchaseNumericalHint: (questionId: number) => Promise<void>;
   submitting: boolean;
   onCheckAnswer: (answer: {
     questionId: number;
@@ -57,8 +64,268 @@ const COMMON_UNITS = [
   'deg',
 ];
 
+const FORMULA_HINTS: Record<string, string> = {
+  'Formula Challenge · Mechanics · Kinetic energy': 'Kinetic energy depends on mass and the square of speed.',
+  'Formula Challenge · Electricity · Ohm law': 'Ohm law relates potential difference, current, and resistance.',
+  'Formula Challenge · Waves · Wave speed': 'Wave speed depends on both frequency and wavelength.',
+  'Formula Challenge · Mechanics · Force': 'Newton second law connects force, mass, and acceleration.',
+  'Formula Challenge · Mechanics · Momentum': "Momentum is the product of an object's mass and velocity.",
+  'Formula Challenge · Thermodynamics · Heat': 'Heat energy depends on mass, specific heat capacity, and temperature change.',
+  'Formula Challenge · Modern physics · Photon energy': "Photon energy is proportional to frequency, with Planck's constant as the proportionality factor.",
+  'Formula Challenge · Electricity · Current from charge': 'Current describes how much charge passes per unit time.',
+  'Formula Challenge · Electricity · Current by Ohm law': 'Start with V = IR and rearrange it to make current I the subject.',
+  'Formula Challenge · Electricity · Resistance by Ohm law': 'Start with V = IR and rearrange it to make resistance R the subject.',
+};
+
+function getFormulaHint(question: ChallengeQuestionClient) {
+  return (
+    FORMULA_HINTS[question.subtype ?? ''] ??
+    'Recall the physics law or definition named in the question, then match the symbols to the quantities.'
+  );
+}
+
+function NumericalScratchpad({
+  disabled,
+  storageKey,
+  downloadName,
+}: {
+  disabled: boolean;
+  storageKey: string;
+  downloadName: string;
+}) {
+  const [mode, setMode] = useState<'draw' | 'text'>('draw');
+  const [strokes, setStrokes] = useState<string[]>([]);
+  const [activeStroke, setActiveStroke] = useState('');
+  const [textWork, setTextWork] = useState('');
+  const [saveMessage, setSaveMessage] = useState('');
+  const [workError, setWorkError] = useState('');
+  const activePointerId = useRef<number | null>(null);
+  const activeStrokeRef = useRef('');
+
+  useEffect(() => {
+    setStrokes([]);
+    setTextWork('');
+    setSaveMessage('');
+    setWorkError('');
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (!saved) return;
+      const parsed: unknown = JSON.parse(saved);
+      if (typeof parsed !== 'object' || parsed === null || !('strokes' in parsed) || !('text' in parsed)) {
+        setWorkError('Saved rough work is invalid and could not be loaded.');
+        return;
+      }
+      if (
+        !Array.isArray(parsed.strokes) ||
+        !parsed.strokes.every((stroke) => typeof stroke === 'string') ||
+        typeof parsed.text !== 'string'
+      ) {
+        setWorkError('Saved rough work is invalid and could not be loaded.');
+        return;
+      }
+      setStrokes(parsed.strokes);
+      setTextWork(parsed.text);
+    } catch {
+      setWorkError('Saved rough work could not be loaded from this device.');
+    }
+  }, [storageKey]);
+
+  const getPoint = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    return {
+      x: ((event.clientX - bounds.left) / Math.max(bounds.width, 1)) * 1000,
+      y: ((event.clientY - bounds.top) / Math.max(bounds.height, 1)) * 300,
+    };
+  };
+
+  const startStroke = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (disabled || activePointerId.current !== null) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    activePointerId.current = event.pointerId;
+    const { x, y } = getPoint(event);
+    activeStrokeRef.current = `M ${x} ${y} L ${x} ${y}`;
+    setActiveStroke(activeStrokeRef.current);
+  };
+
+  const continueStroke = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (disabled || activePointerId.current !== event.pointerId) return;
+    const { x, y } = getPoint(event);
+    activeStrokeRef.current += ` L ${x} ${y}`;
+    setActiveStroke(activeStrokeRef.current);
+  };
+
+  const finishStroke = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (activePointerId.current !== event.pointerId) return;
+    setStrokes((previous) => [...previous, activeStrokeRef.current]);
+    activePointerId.current = null;
+    activeStrokeRef.current = '';
+    setActiveStroke('');
+  };
+
+  const clearWork = () => {
+    setStrokes([]);
+    setActiveStroke('');
+    activeStrokeRef.current = '';
+    setTextWork('');
+    setSaveMessage('');
+    try {
+      localStorage.removeItem(storageKey);
+      setWorkError('');
+    } catch {
+      setWorkError('Rough work was cleared, but the saved copy could not be removed.');
+    }
+  };
+
+  const saveWork = () => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({ strokes, text: textWork }));
+      setSaveMessage('Saved on this device.');
+      setWorkError('');
+    } catch {
+      setSaveMessage('');
+      setWorkError('Rough work could not be saved on this device.');
+    }
+  };
+
+  const downloadWork = () => {
+    const isDrawing = mode === 'draw';
+    const contents = isDrawing
+      ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 300"><rect width="100%" height="100%" fill="#0D1528"/><path d="${strokes.join(' ')}" fill="none" stroke="#06b6d4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+      : textWork;
+    const extension = isDrawing ? 'svg' : 'txt';
+    const blob = new Blob([contents], {
+      type: isDrawing ? 'image/svg+xml' : 'text/plain;charset=utf-8',
+    });
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = `${downloadName}.${extension}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+  };
+
+  return (
+    <section className="space-y-2" aria-label="Rough calculation workspace">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold">Rough Work</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Draw or type notes. Save on this device or download; this work is not submitted.
+          </p>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            onClick={saveWork}
+            disabled={strokes.length === 0 && !activeStroke && !textWork.trim()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold hover:border-cyan-500 disabled:opacity-40 dark:border-slate-700"
+          >
+            <Save className="h-3.5 w-3.5" />
+            Save
+          </button>
+          <button
+            type="button"
+            onClick={downloadWork}
+            disabled={mode === 'draw' ? strokes.length === 0 && !activeStroke : !textWork.trim()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold hover:border-cyan-500 disabled:opacity-40 dark:border-slate-700"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download
+          </button>
+          <button
+            type="button"
+            onClick={clearWork}
+            disabled={disabled || (strokes.length === 0 && !activeStroke && !textWork)}
+            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold hover:border-cyan-500 disabled:opacity-40 dark:border-slate-700"
+          >
+            Clear work
+          </button>
+        </div>
+      </div>
+      <div className="flex gap-2" role="group" aria-label="Rough work mode">
+        <button
+          type="button"
+          aria-pressed={mode === 'draw'}
+          onClick={() => setMode('draw')}
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+            mode === 'draw'
+              ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+              : 'border-slate-200 dark:border-slate-700'
+          }`}
+        >
+          <Pencil className="h-3.5 w-3.5" />
+          Freehand
+        </button>
+        <button
+          type="button"
+          aria-pressed={mode === 'text'}
+          onClick={() => setMode('text')}
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+            mode === 'text'
+              ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+              : 'border-slate-200 dark:border-slate-700'
+          }`}
+        >
+          <Type className="h-3.5 w-3.5" />
+          Text
+        </button>
+      </div>
+      {mode === 'draw' ? (
+        <svg
+          viewBox="0 0 1000 300"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="Freehand drawing area for rough calculations"
+          className={`h-48 w-full touch-none rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#060B18] sm:h-56 ${
+            disabled ? 'cursor-not-allowed' : 'cursor-crosshair'
+          }`}
+          onPointerDown={startStroke}
+          onPointerMove={continueStroke}
+          onPointerUp={finishStroke}
+          onPointerCancel={finishStroke}
+        >
+          <path
+            d={[...strokes, activeStroke].filter(Boolean).join(' ')}
+            fill="none"
+            stroke="#06b6d4"
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+      ) : (
+        <textarea
+          aria-label="Typed rough work"
+          value={textWork}
+          disabled={disabled}
+          onChange={(event) => {
+            setTextWork(event.target.value);
+            setSaveMessage('');
+          }}
+          placeholder="Type your calculations and notes here..."
+          className="h-48 w-full resize-y rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-[#060B18] dark:text-slate-100 sm:h-56"
+        />
+      )}
+      {(saveMessage || workError) && (
+        <p
+          role={workError ? 'alert' : 'status'}
+          className={`text-xs ${workError ? 'text-red-400' : 'text-emerald-400'}`}
+        >
+          {workError || saveMessage}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function ChallengeArena({
   session,
+  challengeMode,
+  onPurchaseNumericalHint,
   submitting,
   onCheckAnswer,
   onSubmit,
@@ -74,6 +341,8 @@ export function ChallengeArena({
   const [feedbackAnimationQuestionId, setFeedbackAnimationQuestionId] = useState<number | null>(null);
   const [answerStreak, setAnswerStreak] = useState(0);
   const [showHint, setShowHint] = useState(false);
+  const [hintPending, setHintPending] = useState(false);
+  const [hintError, setHintError] = useState('');
   const [showCalc, setShowCalc] = useState(false);
   const [calcExpr, setCalcExpr] = useState('');
   const [calcResult, setCalcResult] = useState('');
@@ -82,6 +351,7 @@ export function ChallengeArena({
   // Match the Formula state per question
   const [selectedLeftItem, setSelectedLeftItem] = useState<string | null>(null);
   const [draggedRightItem, setDraggedRightItem] = useState<string | null>(null);
+  const [draggedEquationOption, setDraggedEquationOption] = useState<string | null>(null);
 
   const particleLayerRef = useRef<HTMLDivElement | null>(null);
   const advanceTimerRef = useRef<number | null>(null);
@@ -90,13 +360,18 @@ export function ChallengeArena({
   const currentQuestionIdRef = useRef<number | null>(null);
   const securityReportAtRef = useRef<Record<string, number>>({});
   const question = session.questions[currentIdx];
+  const isFormulaChallenge =
+    challengeMode === 'formula' || session.challengeMode === 'formula';
   currentQuestionIdRef.current = question?.id ?? null;
 
   // Countdown timer per question
   useEffect(() => {
     setTimeLeft(session.timerSeconds);
     setShowHint(false);
+    setHintPending(false);
+    setHintError('');
     setSelectedLeftItem(null);
+    setDraggedEquationOption(null);
     setAnswerError('');
     setTimeoutQuestionId(null);
     setFeedbackAnimationQuestionId(null);
@@ -271,6 +546,28 @@ export function ChallengeArena({
         spent,
       },
     }));
+  };
+
+  const handleNumericalHint = async () => {
+    if (showHint) {
+      setShowHint(false);
+      return;
+    }
+    if (hintPending || !question.formulaLatex) return;
+
+    const questionId = question.id;
+    setHintPending(true);
+    setHintError('');
+    try {
+      await onPurchaseNumericalHint(questionId);
+      if (currentQuestionIdRef.current === questionId) setShowHint(true);
+    } catch (error) {
+      if (currentQuestionIdRef.current === questionId) {
+        setHintError(error instanceof Error ? error.message : 'Unable to purchase the numerical hint.');
+      }
+    } finally {
+      setHintPending(false);
+    }
   };
 
   const checkAnswer = async (value: string, unit?: string) => {
@@ -488,14 +785,48 @@ export function ChallengeArena({
           <span className="capitalize">
             Difficulty: {question.difficulty} {question.subtype ? `· ${question.subtype}` : ''}
           </span>
-          <span className="font-mono tabular-nums">
-            {answeredCount}/{session.questions.length} Answered
-          </span>
+          <div className="flex items-center gap-3">
+            {isFormulaChallenge && (
+              <button
+                type="button"
+                aria-expanded={showHint}
+                aria-controls="formula-question-hint"
+                onClick={() => setShowHint((visible) => !visible)}
+                disabled={!showHint && (isAnswerLocked || isTimedOut || submitting)}
+                className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 px-2.5 py-1 font-semibold text-cyan-600 hover:border-cyan-500 dark:text-cyan-300"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                {showHint ? 'Hide hint' : 'Hint'}
+              </button>
+            )}
+            <span className="font-mono tabular-nums">
+              {answeredCount}/{session.questions.length} Answered
+            </span>
+          </div>
         </div>
 
         <div className="text-lg sm:text-xl font-medium leading-relaxed">
           <MathText text={question.prompt} />
         </div>
+        {isFormulaChallenge && showHint && (
+          <div
+            id="formula-question-hint"
+            role="note"
+            className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3 text-sm text-cyan-800 dark:text-cyan-200"
+          >
+            <span className="font-semibold">Hint: </span>
+            {getFormulaHint(question)}
+          </div>
+        )}
+        {question.category === 'numerical_challenge' && question.imageUrl && (
+          <figure className="overflow-hidden rounded-xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-[#060B18]">
+            <img
+              src={question.imageUrl}
+              alt="Diagram for this numerical challenge question"
+              className="mx-auto max-h-80 max-w-full object-contain"
+            />
+          </figure>
+        )}
         {isTimedOut && (
           <div role="alert" className="arena-timeout-banner">
             Time expired. This question will be recorded as unanswered.
@@ -503,13 +834,144 @@ export function ChallengeArena({
         )}
 
         {question.formulaLatex && question.category !== 'numerical_challenge' && (
-          <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#060B18] border border-slate-200 dark:border-slate-800 overflow-x-auto">
+          <div
+            onDragOver={(event) => {
+              if (
+                question.category === 'equation_challenge' &&
+                !isAnswerLocked &&
+                !isTimedOut &&
+                !submitting
+              ) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'copy';
+              }
+            }}
+            onDrop={(event) => {
+              if (question.category !== 'equation_challenge') return;
+              event.preventDefault();
+              const option = event.dataTransfer.getData('text/plain') || draggedEquationOption;
+              if (
+                !isAnswerLocked &&
+                !isTimedOut &&
+                !submitting &&
+                option &&
+                question.options.includes(option)
+              ) {
+                setQuestionAnswer(option);
+                triggerConfirmPulse();
+              }
+              setDraggedEquationOption(null);
+            }}
+            role={question.category === 'equation_challenge' ? 'group' : undefined}
+            aria-label={
+              question.category === 'equation_challenge'
+                ? isFormulaChallenge
+                  ? 'Formula correction drop zone'
+                  : 'Equation answer drop zone'
+                : undefined
+            }
+            className={`p-4 rounded-xl bg-slate-50 dark:bg-[#060B18] overflow-x-auto transition-colors ${
+              question.category === 'equation_challenge'
+                ? `min-h-24 border-2 border-dashed ${
+                    currentAnswer
+                      ? 'border-cyan-500 bg-cyan-500/10'
+                      : 'border-cyan-400/40 dark:border-cyan-400/30'
+                  }`
+                : 'border border-slate-200 dark:border-slate-800'
+            }`}
+          >
+            {isFormulaChallenge && (
+              <div className="mb-2 text-center text-xs font-semibold uppercase tracking-wide text-amber-400">
+                Incorrect formula · choose a correction
+              </div>
+            )}
             <MathText latex={question.formulaLatex} block />
+            {question.category === 'equation_challenge' && (
+              <div
+                aria-live="polite"
+                className="mt-3 min-h-6 text-center text-sm font-medium text-slate-100"
+              >
+                {currentAnswer ? (
+                  <span>
+                    <span className="mr-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {isFormulaChallenge ? 'Your correction:' : 'Your answer:'}
+                    </span>
+                    <MathText text={currentAnswer} />
+                  </span>
+                ) : (
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {isFormulaChallenge
+                      ? 'Drop the correct formula here'
+                      : 'Drop an answer on the equation'}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
 
         {/* Mode 1, 2, 4, 6: MCQ / Equation / True-False / Abbreviation */}
-        {question.category !== 'numerical_challenge' && question.category !== 'match_formula' && (
+        {question.category === 'equation_challenge' && (
+          <div className="space-y-4">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {isFormulaChallenge
+                ? 'Drag the correct formula onto the incorrect one.'
+                : 'Drag an answer onto the equation.'}
+            </p>
+            <div
+              role="list"
+              aria-label="Draggable answer options"
+              className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+            >
+              {question.options.map((option, idx) => {
+                const isSelected = currentAnswer === option;
+                const isCorrectOption =
+                  currentFeedback?.correctAnswer.toLowerCase() === option.toLowerCase();
+                const isWrongSelection =
+                  currentFeedback?.answerStatus === 'wrong' && isSelected;
+                return (
+                  <div
+                    key={`${question.id}-equation-opt-${idx}`}
+                    role="listitem"
+                    aria-label={`Option ${String.fromCharCode(65 + idx)}: ${option}`}
+                    aria-disabled={isAnswerLocked || isTimedOut || submitting}
+                    draggable={!isAnswerLocked && !isTimedOut && !submitting}
+                    onDragStart={(event) => {
+                      setDraggedEquationOption(option);
+                      event.dataTransfer.setData('text/plain', option);
+                      event.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    onDragEnd={() => setDraggedEquationOption(null)}
+                    className={`arena-option w-full p-4 rounded-xl border text-left transition-all flex items-start gap-3 ${
+                      isCorrectOption
+                        ? 'arena-option-correct'
+                        : isWrongSelection
+                        ? 'arena-option-wrong'
+                        : isSelected
+                        ? 'border-cyan-500 bg-cyan-500/10 ring-1 ring-cyan-500'
+                        : 'hover:border-cyan-400/60'
+                    } ${
+                      isAnswerLocked || isTimedOut || submitting
+                        ? 'cursor-not-allowed'
+                        : 'cursor-grab active:cursor-grabbing'
+                    }`}
+                  >
+                    <span className="font-mono text-xs font-bold w-6 h-6 rounded-md flex items-center justify-center shrink-0 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                      {String.fromCharCode(65 + idx)}
+                    </span>
+                    <span className="text-sm leading-snug pt-0.5 text-slate-100">
+                      <MathText text={option} />
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {question.category !== 'equation_challenge' &&
+          question.category !== 'numerical_challenge' &&
+          question.category !== 'match_formula' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {question.options.map((opt, idx) => {
               const isSelected = currentAnswer === opt;
@@ -603,14 +1065,23 @@ export function ChallengeArena({
             )}
 
             <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setShowHint((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:border-cyan-500"
-              >
-                <HelpCircle className="w-3.5 h-3.5 text-cyan-500" />
-                <span>{showHint ? 'Hide Formula Hint' : 'Show Formula Hint'}</span>
-              </button>
+              {question.formulaLatex && (
+                <button
+                  type="button"
+                  onClick={() => void handleNumericalHint()}
+                  disabled={hintPending || (!showHint && (isAnswerLocked || isTimedOut || submitting))}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:border-cyan-500 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <HelpCircle className="w-3.5 h-3.5 text-cyan-500" />
+                  <span>
+                    {hintPending
+                      ? 'Buying hint...'
+                      : showHint
+                        ? 'Hide Formula Hint'
+                        : `Show Formula Hint (${NUMERICAL_HINT_COST} coins)`}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowCalc((v) => !v)}
@@ -620,6 +1091,12 @@ export function ChallengeArena({
                 <span>{showCalc ? 'Hide Scientific Calculator' : 'Open Scientific Calculator'}</span>
               </button>
             </div>
+
+            {hintError && (
+              <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
+                {hintError}
+              </div>
+            )}
 
             {showHint && question.formulaLatex && (
               <div className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/30">
@@ -722,6 +1199,12 @@ export function ChallengeArena({
                 </select>
               </div>
             </div>
+
+            <NumericalScratchpad
+              disabled={isAnswerLocked || isTimedOut || submitting}
+              storageKey={`physics_arena_rough_work_${session.sessionId}_${question.id}`}
+              downloadName={`numeric-challenge-question-${question.id}-rough-work`}
+            />
           </div>
         )}
 
@@ -832,12 +1315,16 @@ export function ChallengeArena({
                 feedback={currentFeedback}
                 animate={feedbackAnimationQuestionId === question.id}
                 showCorrectAnswer={
-                  question.category === 'numerical_challenge' || question.category === 'match_formula'
+                  question.category === 'equation_challenge' ||
+                  question.category === 'numerical_challenge' ||
+                  question.category === 'match_formula'
                 }
               />
         )}
 
-        {(question.category === 'numerical_challenge' || question.category === 'match_formula') &&
+        {(question.category === 'equation_challenge' ||
+          question.category === 'numerical_challenge' ||
+          question.category === 'match_formula') &&
           !currentFeedback && (
             <button
               type="button"
