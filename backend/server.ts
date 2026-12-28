@@ -76,7 +76,7 @@ async function startServer() {
         );
       },
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Client-Platform'],
       credentials: false,
       optionsSuccessStatus: 204,
     })
