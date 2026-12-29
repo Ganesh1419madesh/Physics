@@ -47,28 +47,28 @@ function translatePgSqlToSqlite(
 function wrapSqliteClient(sqlite: DatabaseSync): DbClient {
   return {
     dialect: 'postgres',
-    async query<T extends Record<string, unknown> = Record<string, unknown>>(
+    async query<T extends object = Record<string, unknown>>(
       sql: string,
       params: readonly SqlParam[] = []
     ): Promise<T[]> {
       const converted = translatePgSqlToSqlite(sql, params);
-      return sqlite.prepare(converted.sql).all(...converted.params) as T[];
+      return sqlite.prepare(converted.sql).all(...converted.params) as unknown as T[];
     },
-    async queryOne<T extends Record<string, unknown> = Record<string, unknown>>(
+    async queryOne<T extends object = Record<string, unknown>>(
       sql: string,
       params: readonly SqlParam[] = []
     ): Promise<T | undefined> {
       const converted = translatePgSqlToSqlite(sql, params);
-      return sqlite.prepare(converted.sql).get(...converted.params) as T | undefined;
+      return sqlite.prepare(converted.sql).get(...converted.params) as unknown as T | undefined;
     },
-    async execute<T extends Record<string, unknown> = Record<string, unknown>>(
+    async execute<T extends object = Record<string, unknown>>(
       sql: string,
       params: readonly SqlParam[] = []
     ): Promise<ExecuteResult<T>> {
       const hasReturning = /\bRETURNING\b/i.test(sql);
       const converted = translatePgSqlToSqlite(sql, params);
       if (hasReturning) {
-        const rows = sqlite.prepare(converted.sql).all(...converted.params) as T[];
+        const rows = sqlite.prepare(converted.sql).all(...converted.params) as unknown as T[];
         return { rowCount: rows.length, rows };
       }
       const res = sqlite.prepare(converted.sql).run(...converted.params);
@@ -90,6 +90,9 @@ export function createTestDb(sqlite: DatabaseSync): AppDatabase {
   const base = wrapSqliteClient(sqlite);
   return {
     ...base,
+    prepare(sql: string) {
+      return sqlite.prepare(sql) as AppDatabase['prepare'] extends (sql: string) => infer T ? T : never;
+    },
     async transaction<T>(fn: (tx: DbClient) => Promise<T>): Promise<T> {
       sqlite.exec('BEGIN IMMEDIATE');
       try {

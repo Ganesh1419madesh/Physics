@@ -540,6 +540,9 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
          FROM points_transactions WHERE user_id = $1 AND to_char(kolkata_date, 'YYYY-MM') = $2`,
         [user.id, monthKey]
       );
+      const todayPts = Number(todayPtsRow?.pts ?? 0);
+      const weeklyPts = Number(weeklyPtsRow?.pts ?? 0);
+      const monthlyPts = Number(monthlyPtsRow?.pts ?? 0);
 
       const collegeLb = await queryLeaderboard(db, { scope: 'college', currentUserId: user.id });
       const myRankEntry = collegeLb.find((e) => e.userId === user.id);
@@ -698,7 +701,7 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
       });
 
     // Videos & Announcements
-    const videos = db
+    const videos = (db
       .prepare(
         `SELECT v.id, v.title, v.description, v.duration_label, v.video_url, v.topic_tag,
                 pu.name AS unit_name, ay.name AS year_name
@@ -708,8 +711,7 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
          WHERE v.status = 'published'
          ORDER BY v.id DESC LIMIT 8`
       )
-      .all()
-      .map((v: Record<string, unknown>) => ({
+      .all() as unknown as Record<string, unknown>[]).map((v) => ({
         id: Number(v.id),
         title: String(v.title),
         description: String(v.description),
@@ -721,8 +723,7 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         academicYearName: String(v.year_name),
       }));
 
-    const announcements = db
-      .prepare(
+    const announcementRows = await db.query<Record<string, unknown>>(
         `SELECT a.id, a.title, a.body, a.priority, COALESCE(ay.name, 'All Academic Years') AS target_year_name, a.created_at
          FROM announcements a
          LEFT JOIN academic_years ay ON ay.id = a.target_year_id
@@ -737,10 +738,10 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         targetYearName: String(a.target_year_name),
         createdAt: String(a.created_at),
       }));
-    const announcementYearOptions = db
+    const announcementYearOptionRows = db
       .prepare('SELECT id, code, name FROM academic_years ORDER BY sort_order ASC, id ASC LIMIT 4')
-      .all()
-      .map((year: Record<string, unknown>) => ({
+      .all() as unknown as Record<string, unknown>[];
+    const announcementYearOptions = announcementYearOptionRows.map((year) => ({
         id: Number(year.id),
         code: String(year.code),
         name: String(year.name),
@@ -813,6 +814,11 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         academicYearId: user.academicYearId ?? 1,
         academicYearName: user.academicYearName ?? 'UG First Year',
         totalPoints: Number(profileRow?.total_points ?? 0),
+        coins: Number(
+          profileRow?.coins != null
+            ? profileRow.coins
+            : Number(profileRow?.total_correct ?? 0) * 10
+        ),
         todayPoints: todayPts,
         weeklyPoints: weeklyPts,
         monthlyPoints: monthlyPts,
@@ -843,13 +849,14 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
       recentChallenges,
       aiRecommendations,
       studyMaterials,
-      weeklyLeaderboard: queryLeaderboard(db, { scope: 'weekly', currentUserId: user.id }).slice(0, 5),
-      monthlyLeaderboard: queryLeaderboard(db, { scope: 'monthly', currentUserId: user.id }).slice(0, 5),
+      weeklyLeaderboard: (await queryLeaderboard(db, { scope: 'weekly', currentUserId: user.id })).slice(0, 5),
+      monthlyLeaderboard: (await queryLeaderboard(db, { scope: 'monthly', currentUserId: user.id })).slice(0, 5),
       videos,
       announcements,
       railQuestions,
     });
-  });
+      })
+  );
 
   app.get(
     '/api/student/simulations/progress',
@@ -1204,6 +1211,62 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
   );
 
   app.post(
+    '/api/challenges/:sessionId/hint',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const sessionId = Number(req.params.sessionId);
+      const questionId = Number(req.body?.questionId);
+      const user = req.authUser!;
+      if (!Number.isSafeInteger(sessionId) || !Number.isSafeInteger(questionId)) {
+        res.status(400).json({ error: 'A valid question and challenge session are required.' });
+        return;
+      }
+
+      const session = await db.queryOne<{ status: string }>(
+        'SELECT status FROM challenge_sessions WHERE id = $1 AND user_id = $2',
+        [sessionId, user.id]
+      );
+      if (!session || session.status !== 'in_progress') {
+        res.status(404).json({ error: 'Active challenge session not found.' });
+        return;
+      }
+
+      const outcome = await db.transaction(async (tx) => {
+        const profile = await tx.queryOne<{ coins: number }>(
+          'SELECT coins FROM student_profiles WHERE user_id = $1 FOR UPDATE',
+          [user.id]
+        );
+        if (!profile) return { insufficient: true as const, coinsBalance: 0 };
+
+        const coinsBalance = Number(profile.coins ?? 0);
+        if (coinsBalance < 50) {
+          return { insufficient: true as const, coinsBalance };
+        }
+
+        const coinsAfterPurchase = coinsBalance - 50;
+        await tx.execute(
+          'UPDATE student_profiles SET coins = $1 WHERE user_id = $2',
+          [coinsAfterPurchase, user.id]
+        );
+        return { insufficient: false as const, coinsBalance: coinsAfterPurchase };
+      });
+
+      if (outcome.insufficient) {
+        res.status(400).json({
+          error: 'Not enough coins for this hint.',
+          coinsBalance: outcome.coinsBalance,
+        });
+        return;
+      }
+
+      res.json({
+        coinsBalance: outcome.coinsBalance,
+        alreadyPurchased: false,
+      });
+    })
+  );
+
+  app.post(
     '/api/challenges/:sessionId/security-event',
     requireAuth,
     asyncRoute(async (req, res) => {
@@ -1498,6 +1561,8 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
             const newCorrect = Number(sp.total_correct ?? 0) + scoreEval.correctCount;
             const newAnswered =
               Number(sp.total_answered ?? 0) + scoreEval.correctCount + scoreEval.wrongCount;
+            const coinsEarned = scoreEval.correctCount * COINS_PER_CORRECT_ANSWER;
+            const newCoins = Number(sp.coins ?? 0) + coinsEarned;
             const newLongestStreak = Math.max(
               Number(sp.longest_streak ?? 0),
               streakInfo.newStreak
@@ -1507,8 +1572,8 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
               `UPDATE student_profiles
                SET total_points = $1, current_streak = $2, longest_streak = $3,
                    last_active_date = $4::date, total_challenges = $5,
-                   total_correct = $6, total_answered = $7
-               WHERE user_id = $8`,
+                   total_correct = $6, total_answered = $7, coins = $8
+               WHERE user_id = $9`,
               [
                 newTotalPoints,
                 streakInfo.newStreak,
@@ -1517,6 +1582,7 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
                 newChallenges,
                 newCorrect,
                 newAnswered,
+                newCoins,
                 user.id,
               ]
             );
@@ -1580,6 +1646,7 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         academicMarks: scoreEval.academicMarks,
         maxAcademicMarks: scoreEval.maxAcademicMarks,
         pointsAwarded: txResult.totalPointsAwarded,
+        coinsEarned: scoreEval.correctCount * COINS_PER_CORRECT_ANSWER,
         dailyBonusPoints: txResult.dailyBonusPoints,
         accuracyPct: scoreEval.accuracyPct,
         timeTakenSeconds: validatedTimeTaken,
@@ -2978,16 +3045,33 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
     })
   );
 
-  app.post('/api/admin/videos', requireAuth, requireRole(['admin', 'faculty']), (req: AuthenticatedRequest, res) => {
-    const { academicYearId, unitId, title, description, durationLabel, videoUrl, topicTag } = req.body as Record<string, string>;
+  app.post(
+  '/api/admin/videos',
+  requireAuth,
+  requireRole(['admin', 'faculty']),
+  (req: AuthenticatedRequest, res) => {
+    const {
+      academicYearId,
+      unitId,
+      title,
+      description,
+      durationLabel,
+      videoUrl,
+      topicTag,
+    } = req.body as Record<string, string>;
+
     if (!title || !videoUrl) {
       res.status(400).json({ error: 'Title and video URL are required.' });
       return;
     }
-    const r = db
+
+    const result = db
       .prepare(
-        `INSERT INTO videos (academic_year_id, unit_id, title, description, duration_label, video_url, topic_tag, created_by, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft')`
+        `INSERT INTO videos (
+          academic_year_id, unit_id, title, description,
+          duration_label, video_url, topic_tag, created_by, status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft')`
       )
       .run(
         Number(academicYearId),
@@ -2999,9 +3083,10 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         (topicTag || 'Physics').trim(),
         req.authUser!.id
       );
-      res.json({ ok: true, id });
-    })
-  );
+
+    res.json({ ok: true, id: Number(result.lastInsertRowid) });
+  }
+);
 
   app.post(
     '/api/admin/videos/:id/status',
@@ -3693,6 +3778,8 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
                 const newCorrect = Number(sp.total_correct ?? 0) + scoreEval.correctCount;
                 const newAnswered =
                   Number(sp.total_answered ?? 0) + scoreEval.correctCount + scoreEval.wrongCount;
+                const coinsEarned = scoreEval.correctCount * COINS_PER_CORRECT_ANSWER;
+                const newCoins = Number(sp.coins ?? 0) + coinsEarned;
                 const newLongestStreak = Math.max(
                   Number(sp.longest_streak ?? 0),
                   streakInfo.newStreak
@@ -3702,8 +3789,8 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
                   `UPDATE student_profiles
                    SET total_points = $1, current_streak = $2, longest_streak = $3,
                        last_active_date = $4::date, total_challenges = $5,
-                       total_correct = $6, total_answered = $7
-                   WHERE user_id = $8`,
+                       total_correct = $6, total_answered = $7, coins = $8
+                   WHERE user_id = $9`,
                   [
                     newTotalPoints,
                     streakInfo.newStreak,
@@ -3712,6 +3799,7 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
                     newChallenges,
                     newCorrect,
                     newAnswered,
+                    newCoins,
                     user.id,
                   ]
                 );

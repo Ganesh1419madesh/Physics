@@ -1,23 +1,235 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import pg from 'pg';
+
+export type SqlParam = string | number | boolean | null | undefined | Buffer;
+
+export interface ExecuteResult<T extends object = Record<string, unknown>> {
+  rowCount: number;
+  rows: T[];
+}
+
+export interface DbClient {
+  dialect: 'sqlite' | 'postgres';
+  query<T extends object = Record<string, unknown>>(
+    sql: string,
+    params?: readonly SqlParam[]
+  ): Promise<T[]>;
+  queryOne<T extends object = Record<string, unknown>>(
+    sql: string,
+    params?: readonly SqlParam[]
+  ): Promise<T | undefined>;
+  execute<T extends object = Record<string, unknown>>(
+    sql: string,
+    params?: readonly SqlParam[]
+  ): Promise<ExecuteResult<T>>;
+  insertReturningId(sql: string, params?: readonly SqlParam[]): Promise<number>;
+  exec(sql: string): Promise<void>;
+}
+
+export interface AppDatabase extends DbClient {
+  prepare(sql: string): {
+    all(...params: readonly SQLInputValue[]): unknown[];
+    get(...params: readonly SQLInputValue[]): unknown | undefined;
+    run(...params: readonly SQLInputValue[]): { changes: number; lastInsertRowid: number | bigint };
+  };
+  transaction<T>(fn: (tx: DbClient) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+}
+
+export interface AuthUser {
+  id: number;
+  userCode: string;
+  name: string;
+  email: string;
+  role: 'student' | 'faculty' | 'admin';
+  mustChangePassword: boolean;
+  isActive?: boolean;
+  registerNumber?: string;
+  academicYearId?: number;
+  academicYearName?: string;
+  department?: string;
+  designation?: string;
+  assignedYearIds?: number[];
+  assignedUnitIds?: number[];
+}
 
 const DATA_DIR = path.resolve(process.cwd(), 'backend', 'data');
 const DB_PATH = path.join(DATA_DIR, 'physics_arena.db');
 
-let dbInstance: DatabaseSync | null = null;
+let dbInstance: AppDatabase | null = null;
 
-export function getDb(): DatabaseSync {
+function translatePgSqlToSqlite(
+  sql: string,
+  params: readonly SqlParam[] = []
+): { sql: string; params: SQLInputValue[] } {
+  let translated = sql
+    .replace(/\bFOR\s+UPDATE(\s+SKIP\s+LOCKED)?/gi, '')
+    .replace(/::\s*(date|timestamptz|timestamp|numeric|bigint|integer|text)\b/gi, '')
+    .replace(/CURRENT_TIMESTAMP\s*-\s*INTERVAL\s*'1 hour'/gi, "datetime('now', '-1 hour')")
+    .replace(/CURRENT_TIMESTAMP\s*\+\s*\$\d+/gi, "datetime('now')")
+    .replace(/date_trunc\('month',\s*CURRENT_TIMESTAMP\)/gi, "datetime('now', 'start of month')")
+    .replace(/to_char\(([^,]+),\s*'YYYY-MM'\)/gi, 'substr($1, 1, 7)')
+    .replace(/\(([^()]+)::date\)/gi, 'date($1)')
+    .replace(/\bEXCLUDED\./g, 'excluded.');
+
+  const orderedParams: SQLInputValue[] = [];
+  translated = translated.replace(/\$(\d+)/g, (_match, idxStr: string) => {
+    const idx = Number(idxStr) - 1;
+    const val = params[idx];
+    orderedParams.push(val == null ? null : typeof val === 'boolean' ? (val ? 1 : 0) : val);
+    return '?';
+  });
+
+  translated = translated.replace(/(\b[a-zA-Z_]+\.submitted_at)\s*::\s*date/gi, 'date($1)');
+  return { sql: translated, params: orderedParams };
+}
+
+function createSqliteAppDatabase(sqlite: DatabaseSync): AppDatabase {
+  const base: DbClient = {
+    dialect: 'sqlite',
+    async query<T extends object = Record<string, unknown>>(
+      sql: string,
+      params: readonly SqlParam[] = []
+    ): Promise<T[]> {
+      const converted = translatePgSqlToSqlite(sql, params);
+      return sqlite.prepare(converted.sql).all(...converted.params) as unknown as T[];
+    },
+    async queryOne<T extends object = Record<string, unknown>>(
+      sql: string,
+      params: readonly SqlParam[] = []
+    ): Promise<T | undefined> {
+      const converted = translatePgSqlToSqlite(sql, params);
+      return sqlite.prepare(converted.sql).get(...converted.params) as unknown as T | undefined;
+    },
+    async execute<T extends object = Record<string, unknown>>(
+      sql: string,
+      params: readonly SqlParam[] = []
+    ): Promise<ExecuteResult<T>> {
+      const converted = translatePgSqlToSqlite(sql, params);
+      if (/\bRETURNING\b/i.test(sql)) {
+        const rows = sqlite.prepare(converted.sql).all(...converted.params) as unknown as T[];
+        return { rowCount: rows.length, rows };
+      }
+      const result = sqlite.prepare(converted.sql).run(...converted.params);
+      return { rowCount: Number(result.changes ?? 0), rows: [] };
+    },
+    async insertReturningId(sql: string, params: readonly SqlParam[] = []): Promise<number> {
+      const stripped = sql.replace(/\s+RETURNING\s+id\s*$/i, '');
+      const converted = translatePgSqlToSqlite(stripped, params);
+      const result = sqlite.prepare(converted.sql).run(...converted.params);
+      return Number(result.lastInsertRowid);
+    },
+    async exec(sql: string): Promise<void> {
+      sqlite.exec(sql);
+    },
+  };
+
+  return {
+    ...base,
+    prepare(sql: string) {
+      return sqlite.prepare(sql) as AppDatabase['prepare'] extends (sql: string) => infer T ? T : never;
+    },
+    async transaction<T>(fn: (tx: DbClient) => Promise<T>): Promise<T> {
+      sqlite.exec('BEGIN IMMEDIATE');
+      try {
+        const result = await fn(base);
+        sqlite.exec('COMMIT');
+        return result;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
+    async close(): Promise<void> {
+      sqlite.close();
+    },
+  };
+}
+
+export function getDb(): AppDatabase {
   if (dbInstance) return dbInstance;
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  if (databaseUrl) {
+    const pool = new pg.Pool({ connectionString: databaseUrl });
+    const base: DbClient = {
+      dialect: 'postgres',
+      async query<T extends object = Record<string, unknown>>(sql: string, params: readonly SqlParam[] = []) {
+        const result = await pool.query(sql, [...params]);
+        return result.rows as unknown as T[];
+      },
+      async queryOne<T extends object = Record<string, unknown>>(sql: string, params: readonly SqlParam[] = []) {
+        const result = await pool.query(sql, [...params]);
+        return result.rows[0] as unknown as T | undefined;
+      },
+      async execute<T extends object = Record<string, unknown>>(sql: string, params: readonly SqlParam[] = []) {
+        const result = await pool.query(sql, [...params]);
+        return { rowCount: result.rowCount ?? 0, rows: (result.rows ?? []) as unknown as T[] };
+      },
+      async insertReturningId(sql, params = []) {
+        const result = await pool.query(sql, [...params]);
+        return Number(result.rows[0]?.id);
+      },
+      async exec(sql) {
+        await pool.query(sql);
+      },
+    };
+    dbInstance = {
+      ...base,
+      prepare() {
+        throw new Error('Prepared SQLite statements are unavailable when using PostgreSQL.');
+      },
+      async transaction<T>(fn: (tx: DbClient) => Promise<T>): Promise<T> {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const tx: DbClient = {
+            dialect: 'postgres',
+            async query<T extends object = Record<string, unknown>>(sql: string, params: readonly SqlParam[] = []) {
+              const result = await client.query(sql, [...params]);
+              return result.rows as unknown as T[];
+            },
+            async queryOne<T extends object = Record<string, unknown>>(sql: string, params: readonly SqlParam[] = []) {
+              const result = await client.query(sql, [...params]);
+              return result.rows[0] as unknown as T | undefined;
+            },
+            async execute<T extends object = Record<string, unknown>>(sql: string, params: readonly SqlParam[] = []) {
+              const result = await client.query(sql, [...params]);
+              return { rowCount: result.rowCount ?? 0, rows: (result.rows ?? []) as unknown as T[] };
+            },
+            async insertReturningId(sql, params = []) {
+              const result = await client.query(sql, [...params]);
+              return Number(result.rows[0]?.id);
+            },
+            async exec(sql) {
+              await client.query(sql);
+            },
+          };
+          const result = await fn(tx);
+          await client.query('COMMIT');
+          return result;
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        } finally {
+          client.release();
+        }
+      },
+      async close(): Promise<void> {
+        await pool.end();
+      },
+    };
+  } else {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    const sqlite = new DatabaseSync(DB_PATH);
+    sqlite.exec('PRAGMA foreign_keys = ON;');
+    sqlite.exec('PRAGMA journal_mode = WAL;');
+    initSchema(sqlite);
+    dbInstance = createSqliteAppDatabase(sqlite);
   }
-  const db = new DatabaseSync(DB_PATH);
-  db.exec('PRAGMA foreign_keys = ON;');
-  db.exec('PRAGMA journal_mode = WAL;');
-  initSchema(db);
-  dbInstance = db;
-  return db;
+  return dbInstance;
 }
 
 function initSchema(db: DatabaseSync): void {
@@ -64,6 +276,7 @@ function initSchema(db: DatabaseSync): void {
       academic_year_id INTEGER NOT NULL,
       dob_hash TEXT NOT NULL,
       total_points INTEGER NOT NULL DEFAULT 0,
+      coins INTEGER NOT NULL DEFAULT 0,
       current_streak INTEGER NOT NULL DEFAULT 0,
       longest_streak INTEGER NOT NULL DEFAULT 0,
       last_active_date TEXT,
@@ -480,6 +693,10 @@ function initSchema(db: DatabaseSync): void {
   if (!studentProfileCols.some((column) => column.name === 'department')) {
     db.exec(`ALTER TABLE student_profiles ADD COLUMN department TEXT;`);
   }
+  if (!studentProfileCols.some((column) => column.name === 'coins')) {
+    db.exec(`ALTER TABLE student_profiles ADD COLUMN coins INTEGER NOT NULL DEFAULT 0;`);
+    db.exec(`UPDATE student_profiles SET coins = total_correct * 10 WHERE coins = 0;`);
+  }
   const userCols = db.prepare(`PRAGMA table_info(users)`).all() as Array<{ name: string }>;
   if (!userCols.some((column) => column.name === 'password_changed_at')) {
     db.exec(`ALTER TABLE users ADD COLUMN password_changed_at TEXT;`);
@@ -545,6 +762,29 @@ function initSchema(db: DatabaseSync): void {
   if (!physicsUnitCols.some((column) => column.name === 'is_hidden')) {
     db.exec('ALTER TABLE physics_units ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0;');
   }
+}
+
+export async function initDatabase(db: AppDatabase): Promise<void> {
+  if (db.dialect === 'postgres') {
+    const migrationPath = path.resolve(process.cwd(), 'supabase', 'migrations', '0001_initial_schema.sql');
+    if (fs.existsSync(migrationPath)) {
+      await db.exec(fs.readFileSync(migrationPath, 'utf8'));
+    }
+  }
+}
+
+export async function closeDb(): Promise<void> {
+  if (!dbInstance) return;
+  await dbInstance.close();
+  dbInstance = null;
+}
+
+export function isUniqueConstraintError(error: unknown, _constraintNames?: readonly string[]): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { code?: unknown; message?: unknown };
+  if (record.code === '23505' || record.code === 'SQLITE_CONSTRAINT_UNIQUE') return true;
+  return typeof record.message === 'string' &&
+    (/unique constraint/i.test(record.message) || /duplicate key/i.test(record.message));
 }
 
 export async function writeAuditLog(

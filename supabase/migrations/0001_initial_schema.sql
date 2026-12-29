@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS public.student_profiles (
   academic_year_id BIGINT NOT NULL REFERENCES public.academic_years(id),
   dob_hash TEXT NOT NULL,
   total_points INTEGER NOT NULL DEFAULT 0,
+  coins INTEGER NOT NULL DEFAULT 0,
   current_streak INTEGER NOT NULL DEFAULT 0,
   longest_streak INTEGER NOT NULL DEFAULT 0,
   last_active_date DATE,
@@ -441,6 +442,11 @@ ALTER TABLE public.users
   ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP;
 ALTER TABLE public.student_profiles
   ADD COLUMN IF NOT EXISTS department VARCHAR(120);
+ALTER TABLE public.student_profiles
+  ADD COLUMN IF NOT EXISTS coins INTEGER NOT NULL DEFAULT 0;
+UPDATE public.student_profiles
+SET coins = total_correct * 10
+WHERE coins = 0;
 ALTER TABLE public.physics_units
   ADD COLUMN IF NOT EXISTS is_hidden SMALLINT NOT NULL DEFAULT 0 CHECK (is_hidden IN (0, 1));
 ALTER TABLE public.videos
